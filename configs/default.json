@@ -1,0 +1,20 @@
+{
+  "mode": "simulation",
+  "asset": "EUR/USD OTC",
+  "seed": 42,
+  "capital": 10000,
+  "stake": 10,
+  "payout": 85,
+  "expiry": 30,
+  "daily": 2,
+  "total": 5,
+  "target": 1000,
+  "traders": [
+    "Alpha",
+    "Beta",
+    "Gamma",
+    "Delta",
+    "Omega",
+    "Controle"
+  ]
+}

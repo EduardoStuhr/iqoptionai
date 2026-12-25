@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Kise Trader AI • Pesquisa</title
+  ><link rel="stylesheet" href="/style.css" />
+  <header>
+    <div class="wrap">
+      <strong
+        ><svg viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            fill="#6ff4bc"
+            d="M2 3h7v26H2zM11 15 22 3h9L19 16l12 13h-9L11 17z"
+          /></svg
+        >Kise Trader <em>AI</em></strong
+      >
+      <nav>
+        <a href="#overview">Visão geral</a><a href="#arena">Agentes</a
+        ><a href="#logs">Eventos</a>
+      </nav>
+      <b>◈ &nbsp; SIMULAÇÃO</b><span id="health">Conectando…</span>
+    </div>
+  </header>
+  <main id="overview">
+    <div class="bar">
+      <div>
+        <small>KISE STUDIOS &nbsp; / &nbsp; PESQUISA QUANTITATIVA</small>
+        <h1>Visão geral</h1>
+      </div>
+      <div class="buttons">
+        <select aria-label="Consultar experimento" id="runs"></select
+        ><button id="configure">Configurar</button
+        ><button id="play" disabled>Iniciar experimento</button
+        ><button id="stop" disabled>■ &nbsp; Parar</button>
+      </div>
+    </div>
+    <div id="error" role="alert"></div>
+    <div id="stats">Carregando dados locais…</div>
+    <div class="split">
+      <section>
+        <div class="row">
+          <h2 id="asset">Mercado</h2>
+          <span id="price"></span
+          ><select id="period" aria-label="Duração da vela">
+            <option value="5">5 s</option>
+            <option value="3">3 s</option>
+            <option value="10">10 s</option>
+          </select>
+        </div>
+        <div class="sub">
+          Série sintética &nbsp; · &nbsp; <em id="time"></em> &nbsp; · &nbsp;
+          <i>━ Média de 8 velas</i>
+        </div>
+        <canvas
+          aria-label="Velas de preços sintéticos por tempo de simulação"
+        ></canvas>
+      </section>
+      <section id="risk">
+        <div class="row">
+          <h2>Experimento</h2>
+          <em id="status"></em>
+        </div>
+        <div id="params"></div>
+        <a id="download" hidden>↓ &nbsp; Exportar auditoria JSON</a>
+      </section>
+    </div>
+    <div class="split">
+      <section id="arena">
+        <div class="row">
+          <h2>Arena de agentes</h2>
+          <span>Carteiras independentes</span>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Agente</th>
+                <th>Estratégia</th>
+                <th>Posição</th>
+                <th>Saldo (US$)</th>
+                <th>Resultado</th>
+                <th>Operações</th>
+                <th>Drawdown</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="logs">
+        <div class="row">
+          <h2>Eventos recentes</h2>
+          <span>Hora local</span>
+        </div>
+        <div id="events"></div>
+      </section>
+    </div>
+    <footer>
+      Pesquisa local &nbsp; · &nbsp; Dados e saldos simulados &nbsp; · &nbsp; IQ
+      Option desconectada &nbsp; · &nbsp; Sem chamadas de IA
+    </footer>
+  </main>
+  <dialog>
+    <form>
+      <div class="row">
+        <h2>Configurar simulação</h2>
+        <button type="button" id="close" aria-label="Fechar">×</button>
+      </div>
+      <div id="fields"></div>
+      <h3>Participantes</h3>
+      <div id="checks"></div>
+      <p>
+        Uma posição por agente. A parada cancela posições abertas. A pausa
+        congela o relógio.
+      </p>
+      <button class="primary">Salvar parâmetros</button>
+    </form>
+  </dialog>
+  <script src="/app.js"></script>
+</html>

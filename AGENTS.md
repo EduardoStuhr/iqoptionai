@@ -1,0 +1,1 @@
+Leia a ADR e SECURITY.md antes de alterar o fluxo. Preserve dados locais e o modo exclusivamente sintético. Use branches por fase. Execute Ruff, Pytest e o fluxo Chromium antes de revisão. Não publique nem faça merge sem autorização.
