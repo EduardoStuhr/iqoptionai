@@ -1,5 +1,7 @@
 # Kise Trader AI
 
+[Abrir versão web no Cloudflare](https://kise-trader-ai.transjap-controle.workers.dev) · [Operação e limites da versão web](docs/cloudflare.md)
+
 Fundação local para pesquisa com preços sintéticos. Requer Python 3.12 de 64 bits e internet apenas para instalar dependências. Não pede conta ou senha.
 
 A integração com IQ Option permanece bloqueada e não foi implementada. MCP, agentes especializados completos e validação científica avançada estão pendentes. O ensaio sintético inicial teve prejuízo nas seis carteiras, conforme o relatório preservado em docs/ensaio.md.
