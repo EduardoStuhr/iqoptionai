@@ -334,3 +334,17 @@ p {
     height: 215px;
   }
 }
+#source {
+  margin-bottom: 18px;
+  padding: 10px 15px;
+  border-left: 3px solid #f7c679;
+  background: #1b1b1a;
+  color: #c5ccd4;
+  font-size: 13px;
+  line-height: 1.55;
+}
+#mode {
+  display: block;
+  color: #f7c679;
+  font-weight: 600;
+}

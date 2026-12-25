@@ -177,6 +177,7 @@ class Lab(DurableObject):
                     x["id"] for x in self.rows("SELECT id FROM runs ORDER BY id DESC")
                 ],
                 roles=ROLES,
+                hosting="cloudflare",
                 failed=False,
             )
         )

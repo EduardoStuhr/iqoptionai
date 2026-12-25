@@ -90,7 +90,11 @@ function render(s) {
   if (!live && !selected && draft && s.id === 0 && c.asset !== s.config.asset)
     $("#asset").textContent = s.config.asset + " · prévia";
   else $("#asset").textContent = s.config.asset;
-  $("#health").textContent = s.failed ? "● Falha no motor" : "● API conectada";
+  const backend = {local: "FastAPI local", cloudflare: "Cloudflare Worker"}[s.hosting];
+  if (!backend || s.config.mode !== "simulation") throw Error("Origem inválida");
+  const mode = s.hosting === "local" ? "Simulação local" : "Simulação no Cloudflare";
+  $("#mode").textContent = mode + " — sem conexão com a IQ Option";
+  $("#health").textContent = s.failed ? "● Falha no motor do Kise" : "● Kise · " + backend + " online";
   const options =
     '<option value="">Atual</option>' +
     s.runs
@@ -164,7 +168,7 @@ function render(s) {
     .map(([k, v]) => '<div class="metric">' + k + "<div>" + v + "</div></div>")
     .join("");
   $("#params").innerHTML = Object.entries({
-    Ambiente: "Local · fictício",
+    Ambiente: mode,
     Participantes: rows.length + " carteiras",
     Payout: s.config.payout + "%",
     Expiração: s.config.expiry + " s",
@@ -206,8 +210,9 @@ async function refresh() {
     if (id === serial) render(s);
   } catch {
     if (id === serial) {
-      $("#health").textContent = "● Sem conexão";
+      $("#health").textContent = "● Kise indisponível · dados desatualizados";
       $("#play").disabled = true;
+      $("#configure").disabled = true;
     }
   }
 }

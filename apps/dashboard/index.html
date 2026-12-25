@@ -35,8 +35,12 @@
         ><button id="stop" disabled>■ &nbsp; Parar</button>
       </div>
     </div>
+    <aside id="source">
+      <span id="mode">Simulação — sem conexão com a IQ Option</span>
+      O Kise gera preços fictícios. Não lê o gráfico ou o saldo do aplicativo e não envia ordens à conta demo ou real.
+    </aside>
     <div id="error" role="alert"></div>
-    <div id="stats">Carregando dados locais…</div>
+    <div id="stats">Carregando simulação…</div>
     <div class="split">
       <section>
         <div class="row">
@@ -49,7 +53,7 @@
           </select>
         </div>
         <div class="sub">
-          Série sintética &nbsp; · &nbsp; <em id="time"></em> &nbsp; · &nbsp;
+          Preços sintéticos &nbsp; · &nbsp; <em id="time"></em> &nbsp; · &nbsp;
           <i>━ Média de 8 velas</i>
         </div>
         <canvas

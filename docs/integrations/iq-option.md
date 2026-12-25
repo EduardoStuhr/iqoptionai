@@ -24,3 +24,17 @@ Estimativas qualitativas, sem benchmark. Custo inclui operação e manutenção.
 |Simulação independente|local / reproduzível|baixa / CPU local|sem credenciais, liberada para testes|
 
 Antes de liberar qualquer conector, solicitar ao suporte documentação e autorização por escrito para região, automação, captura, retenção e limites. Exigir isolamento técnico de conta demo, validar por sessão identidade do ambiente, ativos, relógio, payout, vencimentos, reconexão e limites em sandbox. Se faltar confirmação, manter bloqueio. Nunca contornar MFA ou CAPTCHA. Não inferir preços OTC de forex público. US$ 11.542,32 é referência relatada, sem sincronização.
+
+## Revisão da conta demo e de Blitz
+
+A consulta às páginas específicas complementa a leitura inicial da página genérica.
+
+- Os [termos gerais](https://iqoption.com/pt/terms-and-conditions/terms-conditions) da SKY LADDER LLC ([PDF consultado](https://static.cdnroute.io/files//storage/public/db/8c/qd2if3ts707ksqfg.pdf)) incluem Blitz entre os instrumentos. O item 7 que menciona “external trading bot” atribui ao cliente os riscos de perdas e falhas técnicas. Há restrições a software de alta frequência usado para manipulação ou abuso. A definição de cliente remete expressamente o uso exclusivo de fundos virtuais à política de demo e torneios.
+- A [política de conta demo](https://iqoption.com/pt/terms-and-conditions/practice-account-terms) apresentou o título sem cláusulas ou PDF acessíveis na consulta pública. A [página da demo](https://iqoption.com/pt/demo-trading) descreve o serviço. A [política de execução](https://iqoption.com/pt/terms-and-conditions/order-execution-policy) descreve o processamento automatizado pela própria plataforma. Essas fontes não comprovam permissão para um aplicativo externo ler o gráfico, obter cotações OTC e enviar e acompanhar ordens de demo em Blitz de 30 segundos. A entidade aplicável ao titular continua sem confirmação.
+- Não foi localizada especificação oficial verificável para esse fluxo. A menção a bots tampouco demonstra proibição geral. A integração continua bloqueada até haver documentação e autorização aplicáveis, credencial restrita à demo e validação da conta, ativos, preços e confirmações no ambiente autorizado.
+
+## Como interpretar o painel
+
+O indicador de disponibilidade vem de GET /api/state na mesma origem. FastAPI local usa SQLite no computador. Cloudflare Worker usa o laboratório do navegador em Durable Objects. O campo hosting distingue esses ambientes. O único modo aceito é simulation. O gráfico agrupa em velas os preços gerados por noise e tick em packages/engine.py. As estratégias recebem essa mesma sequência. step registra posições em memória e pnl calcula o resultado fictício no vencimento. Cada backend persiste estado e eventos. Nenhum dos dois acessa o aplicativo, saldo ou ordens da corretora.
+
+Uma futura indicação de IQ Option demo exigiria confirmação de sessão e tipo de conta pela corretora, saldo e cotações com origem e horário verificáveis. Cada operação precisaria de identificador e aceite externos, além do resultado reconciliado com o histórico da demo. Os IDs dos ensaios do Kise são internos.

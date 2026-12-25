@@ -9,6 +9,11 @@ with sync_playwright() as p:
     a = c.new_page()
     a.goto(url)
     expect(a.locator("tbody tr")).to_have_count(6)
+    expect(a.locator("#health")).to_contain_text("Cloudflare Worker online")
+    expect(a.locator("#mode")).to_have_text(
+        "Simulação no Cloudflare — sem conexão com a IQ Option"
+    )
+    expect(a.locator("#params")).to_contain_text("Simulação no Cloudflare")
     a.click("#configure")
     a.fill("[name=expiry]", "1")
     a.click(".primary")

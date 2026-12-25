@@ -6,6 +6,8 @@ Fundação local para pesquisa com preços sintéticos. Requer Python 3.12 de 64
 
 A integração com IQ Option permanece bloqueada e não foi implementada. MCP, agentes especializados completos e validação científica avançada estão pendentes. O ensaio sintético inicial teve prejuízo nas seis carteiras, conforme o relatório preservado em docs/ensaio.md.
 
+O indicador online identifica o servidor do Kise que respondeu a `/api/state`. O gráfico usa preços sintéticos. Nenhum modo atual lê o aplicativo ou envia operações à conta demo. [Fontes e critérios de conexão](docs/integrations/iq-option.md#revisão-da-conta-demo-e-de-blitz).
+
 ## Windows
 
 Clone o repositório ou extraia o ZIP, entre na pasta do projeto e abra o PowerShell nessa pasta. Com Python 3.12 instalado, execute os scripts revisados abaixo conforme a política de execução do seu computador.

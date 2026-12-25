@@ -75,7 +75,7 @@ def build(path=None, clock=True):
     @app.get("/api/state")
     def state(run: int | None = None):
         return app.state.store.snapshot(run) | dict(
-            roles=ROLES, failed=app.state.failed
+            roles=ROLES, failed=app.state.failed, hosting="local"
         )
 
     @app.get("/api/export/{run}")

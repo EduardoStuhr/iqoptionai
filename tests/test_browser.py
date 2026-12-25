@@ -32,6 +32,11 @@ def test_panel(tmp_path):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url)
             expect(page.locator("tbody tr")).to_have_count(6)
+            expect(page.locator("#health")).to_contain_text("FastAPI local online")
+            expect(page.locator("#mode")).to_have_text(
+                "Simulação local — sem conexão com a IQ Option"
+            )
+            expect(page.locator("#params")).to_contain_text("Simulação local")
             page.click("#configure")
             page.fill("[name=expiry]", "1")
             page.select_option("[name=asset]", "USD/BRL OTC")
