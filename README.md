@@ -2,9 +2,11 @@
 
 Fundação local para pesquisa com preços sintéticos. Requer Python 3.12 de 64 bits e internet apenas para instalar dependências. Não pede conta ou senha.
 
+A integração com IQ Option permanece bloqueada e não foi implementada. MCP, agentes especializados completos e validação científica avançada estão pendentes. O ensaio sintético inicial teve prejuízo nas seis carteiras, conforme o relatório preservado em docs/ensaio.md.
+
 ## Windows
 
-Extraia o ZIP, entre na pasta iq-option-ai-trader e abra o PowerShell nessa pasta. Com Python 3.12 instalado, execute os scripts revisados abaixo conforme a política de execução do seu computador.
+Clone o repositório ou extraia o ZIP, entre na pasta do projeto e abra o PowerShell nessa pasta. Com Python 3.12 instalado, execute os scripts revisados abaixo conforme a política de execução do seu computador.
 
 ~~~powershell
 .\scripts\install.ps1
