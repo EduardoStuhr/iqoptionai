@@ -28,7 +28,7 @@ Data: 26/12/2026
 - Dados sintéticos produzem resultado `inconclusive`; não há afirmação de mercado ou recomendação operacional.
 - Jobs persistidos em SQLite com estados, progresso, cancelamento e recuperação após reinício.
 - Painel local lista datasets, inicia jobs offline e acompanha resultados sem prints.
-- Migrações disponíveis até a versão 4.
+- Migrações disponíveis até a versão 5; as versões antigas do catálogo são preservadas como superseded.
 
 ## Estado após o PR 05
 
@@ -38,19 +38,27 @@ Data: 26/12/2026
 - Não há chamada para provedor remoto, chave de API, instalação de modelo ou fallback silencioso.
 - Prontidão de implantação documentada, mas cloud, custos e deploy permanecem bloqueados até autorização.
 
+## Estado após os PRs 06 e 07
+
+- Interface permite escolher dataset, hipótese e períodos cronológicos derivados das observações; o relatório integral expõe cobertura e proveniência declarada.
+- Importação põe arquivos vazios ou inválidos em quarentena, verifica duplicatas, OHLC, cadência e consistência entre tipo/origem; dados sintéticos não podem ser declarados históricos.
+- Jobs têm cancelamento, recuperação após interrupção, persistência e repetição idempotente.
+- Catálogo SQLite aceita versões imutáveis por hipótese; cinco regras retrospectivas inspiradas no estudo original permanecem não validadas.
+- Relatórios congelam configuração, método, hipótese, SHA-256 e períodos; comparam erro de previsão a referências de retorno zero e média de treino, e informam amostras, incerteza aproximada e resultados negativos.
+- Toda análise permanece retrospectiva, local e sem recomendação; o simulador de saldo fictício é separado. Procedência e direitos declarados pelo usuário não são verificados independentemente.
+
 ## Procedência e limites
 
-- `source_kind` atual é sintético. O ativo exibido não representa OTC, spot ou dados de corretora.
+- O dataset fornecido neste checkout é sintético. O ativo exibido não representa OTC, spot ou dados de corretora.
 - Não há credenciais, corretora conectada, carteira real, endpoint de ordens, depósitos, saques, martingale ou automação.
 - O ensaio preservado em `docs/ensaio.md` é uma evidência de funcionamento do software e não valida vantagem de mercado.
-- Arquivos externos devem ser tratados como dados não confiáveis; dados históricos só podem ser usados após validação de procedência.
+- Arquivos externos devem ser tratados como dados não confiáveis; referência e direitos declarados não validam independentemente sua procedência.
 
-## Lacunas após o PR 02
+## Limitações conhecidas
 
 - A importação é limitada a CSV; Parquet permanece fora do escopo desta fase.
-- Catálogo de hipóteses, períodos congelados, auditoria científica e intervalos de incerteza ainda não existem.
-- Jobs em lote, cancelamento avançado e painel completo de datasets/relatórios ainda não existem.
-- A execução real da CI Windows ainda precisa ser verificada neste ambiente; CI Linux/Windows está declarada no workflow.
+- Métricas e intervalos são descritivos/aproximados; não há inferência que valide hipótese, causalidade ou desempenho de mercado.
+- A CI declara matriz Windows/Ubuntu, mas os jobs remotos desta branch não foram executados porque ela não foi publicada.
 
 ## Diff mínimo do PR 01
 
@@ -61,9 +69,10 @@ Data: 26/12/2026
 
 ## Validação executada
 
-Com Python 3.12 e ambiente local `.venv`:
+Com o ambiente local `.venv`:
 
 - Ruff lint: aprovado.
 - Ruff format check: aprovado.
-- Pytest: 15 testes aprovados; 1 aviso de depreciação do Starlette/TestClient.
-- Playwright Chromium: incluído no fluxo pytest local.
+- Pytest: 23 testes aprovados; permanece 1 aviso de depreciação do Starlette/TestClient.
+- Playwright Chromium: fluxo completo local passou no Windows.
+- CI remota Ubuntu/Windows: não executada para esta branch, que não foi publicada.

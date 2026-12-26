@@ -305,6 +305,42 @@ $("#play").onclick = () =>
 $("#stop").onclick = () => command("stop");
 $("#period").onchange = chart;
 window.onresize = chart;
+async function refreshHypotheses() {
+  try {
+    const response = await fetch("/api/hypotheses", {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) throw Error("Falha ao consultar o catálogo.");
+    const { hypotheses } = await response.json();
+    const select = $("#experiment-hypothesis");
+    const previous = select.value;
+    select.replaceChildren();
+    hypotheses.forEach((hypothesis) => {
+      const option = new Option(
+        `${hypothesis.title} · ${hypothesis.hypothesis_id} v${hypothesis.hypothesis_version} · não validada`,
+        `${hypothesis.hypothesis_id}|${hypothesis.hypothesis_version}`,
+      );
+      option.dataset.id = hypothesis.hypothesis_id;
+      option.dataset.version = hypothesis.hypothesis_version;
+      select.add(option);
+    });
+    if (hypotheses.some(
+      (hypothesis) =>
+        `${hypothesis.hypothesis_id}|${hypothesis.hypothesis_version}` === previous,
+    )) {
+      select.value = previous;
+    } else if (hypotheses.length) {
+      const trend = hypotheses.find(
+        (hypothesis) => hypothesis.hypothesis_id === "trend-description",
+      );
+      select.value = trend
+        ? `${trend.hypothesis_id}|${trend.hypothesis_version}`
+        : `${hypotheses[0].hypothesis_id}|${hypotheses[0].hypothesis_version}`;
+    }
+  } catch (error) {
+    $("#error").textContent = error.message || "Catálogo indisponível.";
+  }
+}
 async function refreshDatasets() {
   try {
     const r = await fetch("/api/datasets", { signal: AbortSignal.timeout(4000) });
@@ -421,11 +457,13 @@ $("#experiment-form").onsubmit = async (e) => {
   const data = new FormData(e.target);
   let spec;
   try {
+    const selectedHypothesis = $("#experiment-hypothesis").selectedOptions[0];
+    if (!selectedHypothesis) throw Error("Selecione uma hipótese versionada.");
     spec = {
       dataset_id: $("#experiment-dataset").value,
-      hypothesis_id: "trend-description",
-      hypothesis_version: "1.0",
-      method_version: "descriptive-close-v1",
+      hypothesis_id: selectedHypothesis.dataset.id,
+      hypothesis_version: selectedHypothesis.dataset.version,
+      method_version: "retrospective-forecast-v1",
       seed: 42,
       training_start: inputAsUtc(data.get("training_start")),
       training_end: inputAsUtc(data.get("training_end")),
@@ -472,7 +510,7 @@ async function refreshJobs() {
       const tr = document.createElement("tr");
       const resultLabel =
         job.status === "succeeded"
-          ? "Relatório descritivo; hipótese não comprovada"
+          ? "Relatório retrospectivo; hipótese não validada"
           : job.error || "—";
       [
         job.job_id,
@@ -607,6 +645,7 @@ $("#assistant-form").onsubmit = async (e) => {
   }
 };
 refreshAssistantStatus();
+refreshHypotheses();
 async function poll() {
   if (!busy) await refresh();
   await refreshDatasets();

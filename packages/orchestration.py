@@ -9,8 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from packages.research import ExperimentSpec, ResearchStore
-
-ROOT = Path(__file__).resolve().parents[1]
+from packages.schema import upgrade_schema
 
 
 @contextmanager
@@ -39,11 +38,7 @@ class JobStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.research = ResearchStore(self.db_path)
         with session(self.db_path) as db:
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version < 4:
-                db.executescript((ROOT / "migrations/004.sql").read_text("utf-8"))
-            elif version != 4:
-                raise RuntimeError("Unknown database version")
+            upgrade_schema(db)
             now = utc_now()
             db.execute(
                 """
@@ -56,6 +51,8 @@ class JobStore:
             )
 
     def create(self, spec):
+        self.research.validate_periods(spec)
+        self.research.validate_hypothesis(spec)
         frozen = spec.model_dump()
         digest = hashlib.sha256(
             json.dumps(frozen, sort_keys=True).encode("utf-8")

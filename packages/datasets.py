@@ -13,7 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-ROOT = Path(__file__).resolve().parents[1]
+from packages.schema import upgrade_schema
+
 MAX_FILE_BYTES = 10 * 1024 * 1024
 REQUIRED_COLUMNS = {
     "timestamp_utc",
@@ -111,23 +112,7 @@ class DatasetStore:
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         with session(self.db_path) as db:
             db.execute("PRAGMA foreign_keys=ON")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                db.executescript((ROOT / "migrations/001.sql").read_text("utf-8"))
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 1:
-                db.executescript((ROOT / "migrations/002.sql").read_text("utf-8"))
-            if version == 2:
-                migration = ROOT / "migrations/003.sql"
-                if migration.exists():
-                    db.executescript(migration.read_text("utf-8"))
-            if version == 3:
-                migration = ROOT / "migrations/004.sql"
-                if migration.exists():
-                    db.executescript(migration.read_text("utf-8"))
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (2, 3, 4):
-                raise RuntimeError("Unknown database version")
+            upgrade_schema(db)
 
     def import_csv(self, spec):
         import base64

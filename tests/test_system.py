@@ -313,6 +313,80 @@ def test_dataset_quarantine_and_api(tmp_path):
         assert api.get(f"/api/datasets/{r.json()['dataset_id']}").status_code == 200
 
 
+def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
+    from pathlib import Path
+
+    db_path = tmp_path / "legacy.db"
+    migrations = Path(__file__).resolve().parents[1] / "migrations"
+    with sqlite3.connect(db_path) as db:
+        for version in range(1, 5):
+            db.executescript(
+                (migrations / f"{version:03d}.sql").read_text(encoding="utf-8")
+            )
+        db.execute(
+            """
+            INSERT INTO hypotheses(
+              hypothesis_id,hypothesis_version,title,definition,
+              limitations,evidence_needed,status
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            (
+                "trend-description",
+                "1.0",
+                "Legacy title",
+                "Legacy definition",
+                "Legacy limitation",
+                "Legacy evidence",
+                "draft",
+            ),
+        )
+
+    research = ResearchStore(db_path)
+    catalog = research.hypotheses()
+    assert len(catalog) == 5
+    trend = next(
+        item for item in catalog if item["hypothesis_id"] == "trend-description"
+    )
+    assert trend["hypothesis_version"] == "2.0"
+
+    with sqlite3.connect(db_path) as db:
+        legacy = db.execute(
+            """
+            SELECT title,definition,status FROM hypotheses
+            WHERE hypothesis_id='trend-description' AND hypothesis_version='1.0'
+            """
+        ).fetchone()
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert legacy == ("Legacy title", "Legacy definition", "superseded")
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            """
+            INSERT INTO hypotheses(
+              hypothesis_id,hypothesis_version,title,definition,
+              limitations,evidence_needed,status
+            ) VALUES(?,?,?,?,?,?,?)
+            """,
+            (
+                "trend-description",
+                "3.0",
+                "Next version",
+                "New definition",
+                "New limitation",
+                "New evidence",
+                "unvalidated",
+            ),
+        )
+        assert (
+            db.execute(
+                """
+            SELECT count(*) FROM hypotheses
+            WHERE hypothesis_id='trend-description'
+            """
+            ).fetchone()[0]
+            == 3
+        )
+
+
 def test_research_experiment_is_reproducible(tmp_path):
     db_path = tmp_path / "db"
     datasets = DatasetStore(db_path)
@@ -327,6 +401,10 @@ def test_research_experiment_is_reproducible(tmp_path):
         "1.10250,observed\n"
         "2026-01-01T00:03:00Z,EUR/USD,synthetic,60,1.10250,1.10400,1.10200,"
         "1.10350,observed\n"
+        "2026-01-01T00:04:00Z,EUR/USD,synthetic,60,1.10350,1.10500,1.10300,"
+        "1.10450,observed\n"
+        "2026-01-01T00:05:00Z,EUR/USD,synthetic,60,1.10450,1.10600,1.10400,"
+        "1.10550,observed\n"
     )
     spec_data = DatasetImport(
         filename="research.csv",
@@ -343,11 +421,11 @@ def test_research_experiment_is_reproducible(tmp_path):
         dataset_id=dataset["dataset_id"],
         seed=42,
         training_start="2026-01-01T00:00:00Z",
-        training_end="2026-01-01T00:01:00Z",
-        validation_start="2026-01-01T00:01:00Z",
-        validation_end="2026-01-01T00:02:30Z",
-        holdout_start="2026-01-01T00:02:30Z",
-        holdout_end="2026-01-01T00:04:00Z",
+        training_end="2026-01-01T00:02:00Z",
+        validation_start="2026-01-01T00:02:00Z",
+        validation_end="2026-01-01T00:04:00Z",
+        holdout_start="2026-01-01T00:04:00Z",
+        holdout_end="2026-01-01T00:06:00Z",
         assumptions=["close-to-close descriptive return"],
     )
     first = research.run(spec)
@@ -360,13 +438,65 @@ def test_research_experiment_is_reproducible(tmp_path):
     assert first["configuration"]["dataset_id"] == dataset["dataset_id"]
     assert first["configuration"]["holdout_end"] == spec.holdout_end
     assert first["coverage"]["training"] == {
-        "observed_records": 1,
-        "expected_records": 1,
+        "observed_records": 2,
+        "expected_records": 2,
         "ratio": 1.0,
         "interval_seconds": 60,
     }
+    assert first["hypothesis"]["status"] == "unvalidated"
+    assert (
+        first["retrospective_evaluation"]["periods"]["holdout"]["hypothesis"][
+            "sample_size"
+        ]
+        == 2
+    )
+    assert (
+        len(
+            first["retrospective_evaluation"]["periods"]["holdout"]["hypothesis"][
+                "mean_error_ci_95"
+            ]
+        )
+        == 2
+    )
+    assert first["retrospective_evaluation"]["comparisons"]["holdout"][
+        "zero_return_baseline"
+    ]["relative_error"] in {"lower_error", "higher_error", "equal_error"}
+    assert first["retrospective_evaluation"]["negative_results"]
+    for hypothesis in research.hypotheses():
+        candidate = spec.model_copy(
+            update={
+                "hypothesis_id": hypothesis["hypothesis_id"],
+                "hypothesis_version": hypothesis["hypothesis_version"],
+            }
+        )
+        candidate_report = research.run(candidate)
+        assert candidate_report["status"] == "inconclusive"
+        assert candidate_report["hypothesis"]["status"] == "unvalidated"
+        assert (
+            candidate_report["retrospective_evaluation"]["periods"]["holdout"][
+                "zero_return_baseline"
+            ]["sample_size"]
+            == candidate_report["retrospective_evaluation"]["periods"]["holdout"][
+                "hypothesis"
+            ]["sample_size"]
+        )
+        if hypothesis["hypothesis_id"] == "mean-reversion":
+            assert (
+                candidate_report["retrospective_evaluation"]["comparisons"]["holdout"][
+                    "zero_return_baseline"
+                ]["relative_error"]
+                == "higher_error"
+            )
+            assert any(
+                "holdout: hipótese sem erro menor" in item
+                for item in candidate_report["retrospective_evaluation"][
+                    "negative_results"
+                ]
+            )
     assert "Synthetic dataset" in " ".join(first["audit_findings"])
     assert research.snapshot(first["experiment_id"])["report"]["experiment_id"]
+    with pytest.raises(ValueError, match="não suportadas"):
+        research.run(spec.model_copy(update={"hypothesis_id": "not-in-catalog"}))
 
 
 def test_research_period_validation(tmp_path):
@@ -423,6 +553,8 @@ def test_job_store_succeeds_cancels_recovers_and_is_idempotent(tmp_path, monkeyp
     created = jobs.create(spec)
     repeated = jobs.create(spec)
     assert repeated["job_id"] == created["job_id"]
+    with pytest.raises(ValueError, match="não suportadas"):
+        jobs.create(spec.model_copy(update={"hypothesis_id": "unknown"}))
     for _ in range(100):
         current = jobs.snapshot(created["job_id"])
         if current["status"] in ("succeeded", "failed", "cancelled"):

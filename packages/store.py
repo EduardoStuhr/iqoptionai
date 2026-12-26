@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from packages.engine import Settings, initial, step
+from packages.schema import upgrade_schema
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,28 +18,7 @@ class Store:
         self.path = Path(path)
         self.path.parent.mkdir(exist_ok=True, parents=True)
         with self.session() as db:
-            v = db.execute("PRAGMA user_version").fetchone()[0]
-            if v == 0:
-                db.executescript(
-                    (ROOT / "migrations/001.sql").read_text(encoding="utf-8")
-                )
-            v = db.execute("PRAGMA user_version").fetchone()[0]
-            if v == 1:
-                db.executescript(
-                    (ROOT / "migrations/002.sql").read_text(encoding="utf-8")
-                )
-            v = db.execute("PRAGMA user_version").fetchone()[0]
-            if v == 2:
-                db.executescript(
-                    (ROOT / "migrations/003.sql").read_text(encoding="utf-8")
-                )
-            v = db.execute("PRAGMA user_version").fetchone()[0]
-            if v == 3:
-                db.executescript(
-                    (ROOT / "migrations/004.sql").read_text(encoding="utf-8")
-                )
-            elif v != 4:
-                raise RuntimeError("Unknown database version")
+            upgrade_schema(db)
         if recover:
             self.change("recover")
 

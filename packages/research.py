@@ -2,22 +2,24 @@ import hashlib
 import json
 import math
 import sqlite3
+from bisect import bisect_left
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ROOT = Path(__file__).resolve().parents[1]
-METHOD_VERSION = "descriptive-close-v1"
-CODE_VERSION = "pr03-1"
+from packages.schema import upgrade_schema
+
+METHOD_VERSION = "retrospective-forecast-v1"
+CODE_VERSION = "pr07-1"
 
 
 class ExperimentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     dataset_id: str = Field(min_length=1, max_length=128)
     hypothesis_id: str = "trend-description"
-    hypothesis_version: str = "1.0"
+    hypothesis_version: str = "2.0"
     method_version: str = METHOD_VERSION
     seed: int = Field(42, ge=0, le=999999)
     training_start: str
@@ -54,15 +56,247 @@ def parse_utc(value):
     return parsed.astimezone(timezone.utc)
 
 
-HYPOTHESIS = {
-    "hypothesis_id": "trend-description",
-    "hypothesis_version": "1.0",
-    "title": "Continuidade descritiva de tendências",
-    "definition": "Compara o retorno entre observações consecutivas no período de validação.",
-    "limitations": "Não demonstra previsibilidade, vantagem de mercado ou viabilidade operacional.",
-    "evidence_needed": "Dataset autorizado, amostra suficiente, períodos separados e reprodução.",
-    "status": "draft",
+HYPOTHESES = (
+    {
+        "hypothesis_id": "trend-description",
+        "hypothesis_version": "2.0",
+        "title": "Continuidade de tendência (Alpha)",
+        "definition": "Prevê o próximo retorno close-to-close pelo último retorno observado.",
+        "limitations": "Hipótese descritiva não validada; não demonstra vantagem ou viabilidade.",
+        "evidence_needed": "Séries autorizadas, amostras independentes e reprodução externa.",
+        "status": "unvalidated",
+    },
+    {
+        "hypothesis_id": "mean-reversion",
+        "hypothesis_version": "1.0",
+        "title": "Reversão à média (Beta)",
+        "definition": "Prevê o próximo retorno como o oposto do último retorno observado.",
+        "limitations": "Hipótese descritiva não validada; não é recomendação operacional.",
+        "evidence_needed": "Séries autorizadas, amostras independentes e reprodução externa.",
+        "status": "unvalidated",
+    },
+    {
+        "hypothesis_id": "nearest-neighbor",
+        "hypothesis_version": "1.0",
+        "title": "Retorno por vizinhos próximos (Gamma)",
+        "definition": "Usa a média dos próximos retornos de até três transições de treino com retorno anterior mais próximo.",
+        "limitations": "Busca univariada simples, sensível à amostra e não validada.",
+        "evidence_needed": "Séries autorizadas, validação independente e comparação reproduzível.",
+        "status": "unvalidated",
+    },
+    {
+        "hypothesis_id": "range-breakout",
+        "hypothesis_version": "1.0",
+        "title": "Continuidade após amplitude elevada (Delta)",
+        "definition": "Prevê o último retorno se sua amplitude exceder o percentil 75 empírico dos retornos absolutos do treino; caso contrário, prevê zero.",
+        "limitations": "Limiar descritivo simples, não validado e sem custos ou execução.",
+        "evidence_needed": "Séries autorizadas, limiar congelado no treino e amostras independentes.",
+        "status": "unvalidated",
+    },
+    {
+        "hypothesis_id": "hybrid-trend-impulse",
+        "hypothesis_version": "1.0",
+        "title": "Tendência e impulso combinados (Omega)",
+        "definition": "Prevê a média dos até três retornos close-to-close anteriores.",
+        "limitations": "Regra determinística não validada, sem afirmação de previsibilidade.",
+        "evidence_needed": "Séries autorizadas, validação independente e comparação reproduzível.",
+        "status": "unvalidated",
+    },
+)
+
+HYPOTHESIS_BY_KEY = {
+    (item["hypothesis_id"], item["hypothesis_version"]): item for item in HYPOTHESES
 }
+
+
+def forecast_metrics(samples):
+    errors = [actual - predicted for actual, predicted in samples]
+    if not errors:
+        return {
+            "sample_size": 0,
+            "mae": None,
+            "rmse": None,
+            "mean_error": None,
+            "mean_error_ci_95": None,
+            "directional_accuracy": None,
+            "directional_sample_size": 0,
+        }
+    count = len(errors)
+    mean_error = sum(errors) / count
+    if count > 1:
+        variance = sum((error - mean_error) ** 2 for error in errors) / (count - 1)
+        margin = 1.96 * math.sqrt(variance / count)
+        confidence_interval = [
+            round(mean_error - margin, 12),
+            round(mean_error + margin, 12),
+        ]
+    else:
+        confidence_interval = None
+    directional = [(actual, predicted) for actual, predicted in samples if actual != 0]
+    correct = sum(
+        (actual > 0 and predicted > 0) or (actual < 0 and predicted < 0)
+        for actual, predicted in directional
+    )
+    return {
+        "sample_size": count,
+        "mae": round(sum(abs(error) for error in errors) / count, 12),
+        "rmse": round(math.sqrt(sum(error**2 for error in errors) / count), 12),
+        "mean_error": round(mean_error, 12),
+        "mean_error_ci_95": confidence_interval,
+        "directional_accuracy": (
+            round(correct / len(directional), 6) if directional else None
+        ),
+        "directional_sample_size": len(directional),
+    }
+
+
+def evaluate_forecasts(rows, training, validation, holdout, hypothesis_id):
+    returns = []
+    for index in range(1, len(rows)):
+        previous_close = float(rows[index - 1]["close"])
+        actual = (float(rows[index]["close"]) - previous_close) / previous_close
+        if not math.isfinite(actual):
+            raise ValueError("Retorno close-to-close excede a faixa numérica")
+        returns.append(
+            {
+                "position": index - 1,
+                "timestamp": parse_utc(rows[index]["timestamp_utc"]),
+                "actual": actual,
+            }
+        )
+    training_samples = [
+        item for item in returns if training[0] <= item["timestamp"] < training[1]
+    ]
+    training_returns = [item["actual"] for item in training_samples]
+    training_mean = (
+        sum(training_returns) / len(training_returns) if training_returns else None
+    )
+    absolute_training_returns = sorted(abs(value) for value in training_returns)
+    breakout_threshold = (
+        absolute_training_returns[math.ceil(len(absolute_training_returns) * 0.75) - 1]
+        if absolute_training_returns
+        else None
+    )
+
+    neighbor_pairs = []
+    for item in training_samples:
+        previous_position = item["position"] - 1
+        if previous_position >= 0:
+            neighbor_pairs.append(
+                (returns[previous_position]["actual"], item["actual"])
+            )
+    neighbor_pairs.sort(key=lambda pair: pair[0])
+    neighbor_features = [pair[0] for pair in neighbor_pairs]
+
+    def nearest_neighbor(feature):
+        if not neighbor_pairs:
+            return None
+        right = bisect_left(neighbor_features, feature)
+        left = right - 1
+        nearest = []
+        while len(nearest) < 3 and (left >= 0 or right < len(neighbor_pairs)):
+            if left < 0:
+                nearest.append(neighbor_pairs[right][1])
+                right += 1
+            elif right >= len(neighbor_pairs):
+                nearest.append(neighbor_pairs[left][1])
+                left -= 1
+            elif abs(feature - neighbor_features[left]) <= abs(
+                neighbor_features[right] - feature
+            ):
+                nearest.append(neighbor_pairs[left][1])
+                left -= 1
+            else:
+                nearest.append(neighbor_pairs[right][1])
+                right += 1
+        return sum(nearest) / len(nearest)
+
+    def hypothesis_prediction(history):
+        if not history:
+            return None
+        last = history[-1]["actual"]
+        if hypothesis_id == "trend-description":
+            return last
+        if hypothesis_id == "mean-reversion":
+            return -last
+        if hypothesis_id == "nearest-neighbor":
+            return nearest_neighbor(last)
+        if hypothesis_id == "range-breakout":
+            if breakout_threshold is None:
+                return None
+            return last if abs(last) > breakout_threshold else 0.0
+        if hypothesis_id == "hybrid-trend-impulse":
+            return sum(item["actual"] for item in history[-3:]) / min(3, len(history))
+        raise ValueError("Hipótese não possui método retrospectivo implementado")
+
+    result = {"periods": {}, "comparisons": {}, "negative_results": []}
+    for period_name, period in (("validation", validation), ("holdout", holdout)):
+        period_samples = [
+            item for item in returns if period[0] <= item["timestamp"] < period[1]
+        ]
+        forecast_samples = []
+        zero_baseline = []
+        training_mean_baseline = []
+        for item in period_samples:
+            history = returns[max(0, item["position"] - 3) : item["position"]]
+            predicted = hypothesis_prediction(history)
+            if predicted is None:
+                continue
+            forecast_samples.append((item["actual"], predicted))
+            zero_baseline.append((item["actual"], 0.0))
+            if training_mean is not None:
+                training_mean_baseline.append((item["actual"], training_mean))
+        result["periods"][period_name] = {
+            "target_count": len(period_samples),
+            "excluded_for_history": len(period_samples) - len(forecast_samples),
+            "hypothesis": forecast_metrics(forecast_samples),
+            "zero_return_baseline": forecast_metrics(zero_baseline),
+            "training_mean_baseline": forecast_metrics(training_mean_baseline),
+        }
+        result["comparisons"][period_name] = {}
+        model_mae = result["periods"][period_name]["hypothesis"]["mae"]
+        for baseline_name in ("zero_return_baseline", "training_mean_baseline"):
+            baseline_mae = result["periods"][period_name][baseline_name]["mae"]
+            if model_mae is None or baseline_mae is None:
+                result["comparisons"][period_name][baseline_name] = {
+                    "mae_difference": None,
+                    "relative_error": "insufficient_sample",
+                }
+                continue
+            difference = round(model_mae - baseline_mae, 12)
+            relative_error = (
+                "lower_error"
+                if difference < -1e-12
+                else "higher_error"
+                if difference > 1e-12
+                else "equal_error"
+            )
+            result["comparisons"][period_name][baseline_name] = {
+                "mae_difference": difference,
+                "relative_error": relative_error,
+            }
+            if relative_error in ("higher_error", "equal_error"):
+                result["negative_results"].append(
+                    f"{period_name}: hipótese sem erro menor que {baseline_name}."
+                )
+        if not forecast_samples:
+            result["negative_results"].append(
+                f"{period_name}: amostra insuficiente para avaliar a hipótese."
+            )
+    if not result["negative_results"]:
+        result["negative_results"].append(
+            "Menor erro retrospectivo não valida a hipótese nem demonstra vantagem."
+        )
+    result["metric"] = (
+        "MAE, RMSE, viés e acurácia direcional em retornos close-to-close"
+    )
+    result["uncertainty_method"] = (
+        "Intervalo normal aproximado de 95% para o viés; pressupõe erros independentes."
+    )
+    result["limitation"] = (
+        "Dependência serial pode invalidar o intervalo; nenhuma conclusão inferencial."
+    )
+    return result
 
 
 class ResearchStore:
@@ -71,39 +305,29 @@ class ResearchStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with session(self.db_path) as db:
             db.execute("PRAGMA foreign_keys=ON")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
-                db.executescript((ROOT / "migrations/001.sql").read_text("utf-8"))
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 1:
-                db.executescript((ROOT / "migrations/002.sql").read_text("utf-8"))
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 2:
-                db.executescript((ROOT / "migrations/003.sql").read_text("utf-8"))
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 3:
-                db.executescript((ROOT / "migrations/004.sql").read_text("utf-8"))
-            elif version != 4:
-                raise RuntimeError("Unknown database version")
-            db.execute(
+            upgrade_schema(db)
+            db.executemany(
                 """
-                INSERT OR REPLACE INTO hypotheses(
+                INSERT OR IGNORE INTO hypotheses(
                   hypothesis_id,hypothesis_version,title,definition,
                   limitations,evidence_needed,status
                 ) VALUES(?,?,?,?,?,?,?)
                 """,
-                tuple(
-                    HYPOTHESIS[k]
-                    for k in (
-                        "hypothesis_id",
-                        "hypothesis_version",
-                        "title",
-                        "definition",
-                        "limitations",
-                        "evidence_needed",
-                        "status",
+                [
+                    tuple(
+                        hypothesis[key]
+                        for key in (
+                            "hypothesis_id",
+                            "hypothesis_version",
+                            "title",
+                            "definition",
+                            "limitations",
+                            "evidence_needed",
+                            "status",
+                        )
                     )
-                ),
+                    for hypothesis in HYPOTHESES
+                ],
             )
 
     def hypotheses(self):
@@ -111,7 +335,13 @@ class ResearchStore:
             db.row_factory = sqlite3.Row
             return [
                 dict(row)
-                for row in db.execute("SELECT * FROM hypotheses ORDER BY hypothesis_id")
+                for row in db.execute(
+                    """
+                    SELECT * FROM hypotheses
+                    WHERE status='unvalidated'
+                    ORDER BY hypothesis_id,hypothesis_version
+                    """
+                )
             ]
 
     def validate_periods(self, spec):
@@ -134,10 +364,38 @@ class ResearchStore:
         if ordered != sorted(ordered):
             raise ValueError("Períodos devem ser cronológicos e não sobrepostos")
 
+    def validate_hypothesis(self, spec):
+        if spec.method_version != METHOD_VERSION:
+            raise ValueError("Versão do método retrospectivo não suportada")
+        hypothesis_key = (spec.hypothesis_id, spec.hypothesis_version)
+        if hypothesis_key not in HYPOTHESIS_BY_KEY:
+            raise ValueError("Hipótese e versão não suportadas")
+        with session(self.db_path) as db:
+            exists = db.execute(
+                """
+                SELECT 1 FROM hypotheses
+                WHERE hypothesis_id=? AND hypothesis_version=?
+                """,
+                hypothesis_key,
+            ).fetchone()
+        if not exists:
+            raise ValueError("Hipótese e versão não encontradas no catálogo")
+
     def run(self, spec):
         self.validate_periods(spec)
+        self.validate_hypothesis(spec)
+        hypothesis_key = (spec.hypothesis_id, spec.hypothesis_version)
         with session(self.db_path) as db:
             db.row_factory = sqlite3.Row
+            hypothesis = db.execute(
+                """
+                SELECT * FROM hypotheses
+                WHERE hypothesis_id=? AND hypothesis_version=?
+                """,
+                hypothesis_key,
+            ).fetchone()
+            if not hypothesis:
+                raise ValueError("Hipótese e versão não encontradas no catálogo")
             dataset = db.execute(
                 "SELECT * FROM datasets WHERE dataset_id=?", (spec.dataset_id,)
             ).fetchone()
@@ -216,6 +474,9 @@ class ResearchStore:
 
         validation_metrics = descriptive(inside_validation)
         holdout_metrics = descriptive(inside_holdout)
+        retrospective_evaluation = evaluate_forecasts(
+            rows, training, validation, holdout, spec.hypothesis_id
+        )
         sufficient = (
             len(inside_training) >= 2
             and len(inside_validation) >= 2
@@ -233,6 +494,12 @@ class ResearchStore:
             audit_findings.append(
                 "Descriptive metrics are not evidence that a hypothesis is proven"
             )
+        audit_findings.append(
+            "Unvalidated hypothesis compared with zero-return and training-mean baselines"
+        )
+        audit_findings.append(
+            "Retrospective comparison does not establish predictive or operational value"
+        )
 
         def coverage(period, values):
             seconds = (period[1] - period[0]).total_seconds()
@@ -262,6 +529,7 @@ class ResearchStore:
         report = {
             "experiment_id": experiment_id,
             "status": status,
+            "hypothesis": dict(hypothesis),
             "provenance": {
                 "dataset_id": spec.dataset_id,
                 "source_name": dataset["source_name"],
@@ -293,7 +561,8 @@ class ResearchStore:
                 "validation": validation_metrics,
                 "holdout": holdout_metrics,
             },
-            "uncertainty": "Not estimated: descriptive result only",
+            "retrospective_evaluation": retrospective_evaluation,
+            "uncertainty": retrospective_evaluation["uncertainty_method"],
             "limitations": [
                 "No statistical inference",
                 "No causality claim",

@@ -54,10 +54,12 @@ def test_panel(tmp_path):
             expect(page.locator("#selected-dataset-meta")).to_contain_text(
                 "não verificada independentemente"
             )
+            expect(page.locator("#experiment-hypothesis option")).to_have_count(5)
+            page.select_option("#experiment-hypothesis", "mean-reversion|1.0")
             page.click("#experiment-form .primary")
             expect(page.locator("#job-rows")).to_contain_text("job-", timeout=10000)
             expect(page.locator("#job-rows")).to_contain_text(
-                "Relatório descritivo; hipótese não comprovada", timeout=10000
+                "Relatório retrospectivo; hipótese não validada", timeout=10000
             )
             page.click("#job-rows button:has-text('Ver relatório')")
             expect(page.locator("#report-content")).to_contain_text("coverage")
@@ -65,6 +67,9 @@ def test_panel(tmp_path):
             expect(page.locator("#report-content")).to_contain_text("configuration")
             expect(page.locator("#report-content")).to_contain_text(
                 "not independently verified"
+            )
+            expect(page.locator("#report-content")).to_contain_text(
+                '"hypothesis_id": "mean-reversion"'
             )
             page.click("#configure")
             assert not errors, errors

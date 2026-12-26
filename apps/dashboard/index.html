@@ -101,7 +101,7 @@
         <h2>Datasets locais</h2>
         <button id="import-dataset">Importar CSV</button>
       </div>
-      <p>Somente CSV UTF-8 de procedência autorizada ou fixture sintética. Arquivos em quarentena não são usados em ensaios.</p>
+      <p>Somente CSV UTF-8 local, com origem/direitos declarados pelo usuário, ou fixture sintética. A declaração não é verificada; arquivos em quarentena não são usados.</p>
       <div class="scroll">
         <table>
           <thead>
@@ -119,6 +119,8 @@
       <form id="experiment-form">
         <label for="experiment-dataset">Dataset aprovado</label>
         <select id="experiment-dataset" required></select>
+        <label for="experiment-hypothesis">Hipótese versionada (não validada)</label>
+        <select id="experiment-hypothesis" required></select>
         <p id="selected-dataset-meta">Selecione um dataset aprovado.</p>
         <div id="period-fields">
           <label>Treino — início (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="training_start" /></label>
