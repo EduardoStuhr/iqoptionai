@@ -261,7 +261,7 @@ $("#configure").onclick = () => {
           '"></label>',
       )
       .join("");
-  $("form").elements.asset.value = c.asset;
+  $("dialog:not([id]) form").elements.asset.value = c.asset;
   $("#checks").innerHTML = Object.keys(state.roles)
     .map(
       (n) =>
@@ -276,7 +276,7 @@ $("#configure").onclick = () => {
     .join("");
   $("dialog").showModal();
 };
-$("form").onsubmit = (e) => {
+$("dialog:not([id]) form").onsubmit = (e) => {
   e.preventDefault();
   let data = new FormData(e.target);
   draft = { asset: data.get("asset"), traders: data.getAll("traders") };
@@ -437,6 +437,48 @@ $("#dataset-form").onsubmit = async (e) => {
       : "Dataset em quarentena: " + result.dataset_id;
   await refreshDatasets();
 };
+async function refreshAssistantStatus() {
+  const label = $("#assistant-status");
+  try {
+    const response = await fetch("/api/assistant/status", {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) throw Error("Falha ao consultar o auxiliar local.");
+    const status = await response.json();
+    label.textContent = status.enabled
+      ? "Ativo · " + status.model + " · endpoint local"
+      : "Desativado · modelo local não configurado";
+  } catch (error) {
+    label.textContent = error.message || "Status indisponível.";
+  }
+}
+$("#assistant-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const data = new FormData(e.target);
+  const output = $("#assistant-result");
+  output.textContent = "Consultando modelo local…";
+  try {
+    const response = await fetch("/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Kise": "local" },
+      body: JSON.stringify({
+        task: data.get("task"),
+        content: data.get("content"),
+        experiment_id: data.get("experiment_id") || null,
+      }),
+      signal: AbortSignal.timeout(25000),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail || "Falha no auxiliar local.");
+    output.textContent =
+      result.result +
+      "\n\nComentário não autoritativo · relatório não alterado · modelo " +
+      result.model;
+  } catch (error) {
+    output.textContent = error.message || "Falha ao consultar o modelo local.";
+  }
+};
+refreshAssistantStatus();
 async function poll() {
   if (!busy) await refresh();
   await refreshDatasets();

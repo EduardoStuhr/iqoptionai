@@ -8,13 +8,27 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from packages.assistant import AssistantError, LocalResearchAssistant
 from packages.datasets import DatasetImport, DatasetStore
 from packages.engine import ROLES, Settings
 from packages.orchestration import JobRequest, JobStore
 from packages.research import ExperimentSpec, ResearchStore
 from packages.store import ROOT, Conflict, Store
+
+
+class AssistantRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    task: Literal[
+        "summarize_literature",
+        "formulate_hypothesis",
+        "explain_report",
+        "review_report",
+    ]
+    content: str = Field(default="", max_length=12_000)
+    experiment_id: str | None = Field(default=None, max_length=128)
 
 
 def build(path=None, clock=True):
@@ -40,6 +54,7 @@ def build(path=None, clock=True):
             path or os.getenv("KISE_DB", ROOT / "data/kise.db")
         )
         app.state.jobs = JobStore(path or os.getenv("KISE_DB", ROOT / "data/kise.db"))
+        app.state.assistant = LocalResearchAssistant()
         app.state.failed = False
         task = asyncio.create_task(worker()) if clock else None
         yield
@@ -161,6 +176,29 @@ def build(path=None, clock=True):
             return app.state.jobs.cancel(job_id)
         except KeyError:
             raise HTTPException(404, "Job não encontrado")
+
+    @app.get("/api/assistant/status")
+    def assistant_status():
+        return app.state.assistant.status().__dict__
+
+    @app.post("/api/assistant")
+    def assist(request: AssistantRequest):
+        report = None
+        if request.experiment_id:
+            try:
+                report = app.state.research.snapshot(request.experiment_id)["report"]
+            except KeyError:
+                raise HTTPException(404, "Experimento não encontrado")
+        if request.task in ("explain_report", "review_report") and report is None:
+            raise HTTPException(
+                422, "Esta tarefa exige experiment_id com relatório persistido"
+            )
+        try:
+            return app.state.assistant.respond(request.task, request.content, report)
+        except AssistantError as exc:
+            raise HTTPException(503, str(exc))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
 
     @app.get("/api/health")
     def health():

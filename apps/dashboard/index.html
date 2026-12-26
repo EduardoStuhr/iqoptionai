@@ -126,6 +126,31 @@
         </table>
       </div>
     </section>
+    <section id="research-assistant">
+      <div class="row">
+        <h2>Auxiliar de pesquisa local</h2>
+        <span id="assistant-status">Verificando configuração…</span>
+      </div>
+      <p>
+        Opcional. Só envia contexto ao endpoint de modelo local em loopback.
+        Respostas são comentários não autoritativos e não alteram relatórios.
+      </p>
+      <form id="assistant-form">
+        <label for="assistant-task">Tarefa</label>
+        <select id="assistant-task" name="task">
+          <option value="summarize_literature">Resumir literatura fornecida</option>
+          <option value="formulate_hypothesis">Formular hipótese de estudo</option>
+          <option value="explain_report">Explicar relatório persistido</option>
+          <option value="review_report">Revisar limitações do relatório</option>
+        </select>
+        <label for="assistant-experiment">ID do experimento (para tarefas de relatório)</label>
+        <input id="assistant-experiment" name="experiment_id" maxlength="128" />
+        <label for="assistant-content">Texto de referência</label>
+        <textarea id="assistant-content" name="content" maxlength="12000" rows="5"></textarea>
+        <button class="primary">Solicitar comentário</button>
+      </form>
+      <p id="assistant-result" role="status"></p>
+    </section>
     <footer>
       Pesquisa local offline &nbsp; · &nbsp; Dados e saldos exclusivamente sintéticos
       &nbsp; · &nbsp; Sem corretora ou chamadas externas

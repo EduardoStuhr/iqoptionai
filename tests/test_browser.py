@@ -32,6 +32,7 @@ def test_panel(tmp_path):
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.goto(url)
             expect(page.locator("#arena tbody tr")).to_have_count(6)
+            expect(page.locator("#assistant-status")).to_contain_text("Desativado")
             expect(page.locator("#dataset-rows")).to_contain_text("Nenhum dataset")
             page.click("#import-dataset")
             page.set_input_files(
@@ -47,9 +48,11 @@ def test_panel(tmp_path):
             page.click("#start-job")
             expect(page.locator("#job-rows")).to_contain_text("job-", timeout=10000)
             page.click("#configure")
+            assert not errors, errors
+            expect(page.locator("dialog").first).to_be_visible()
             page.fill("[name=expiry]", "1")
             page.select_option("[name=asset]", "USD/BRL Sintético")
-            page.click(".primary")
+            page.click("dialog:not([id]) .primary")
             page.click("#play")
             expect(page.locator("#asset")).to_have_text("USD/BRL Sintético")
             expect(page.locator("#events")).to_contain_text("resultado", timeout=12000)

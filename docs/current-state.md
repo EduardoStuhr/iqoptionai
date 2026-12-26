@@ -30,6 +30,14 @@ Data: 26/12/2026
 - Painel local lista datasets, inicia jobs offline e acompanha resultados sem prints.
 - Migrações disponíveis até a versão 4.
 
+## Estado após o PR 05
+
+- Auxiliar opcional habilitado somente para endpoint HTTP de loopback compatível com `/api/chat`.
+- Sem configuração local, o auxiliar fica desligado e o MVP segue funcional.
+- Prompts tratam contexto como dado não confiável; respostas são comentários e não alteram cálculos ou relatórios.
+- Não há chamada para provedor remoto, chave de API, instalação de modelo ou fallback silencioso.
+- Prontidão de implantação documentada, mas cloud, custos e deploy permanecem bloqueados até autorização.
+
 ## Procedência e limites
 
 - `source_kind` atual é sintético. O ativo exibido não representa OTC, spot ou dados de corretora.

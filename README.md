@@ -62,4 +62,12 @@ GET `/api/datasets` lista os manifestos. GET `/api/datasets/{dataset_id}` fornec
 
 POST `/api/jobs` inicia um experimento persistido em segundo plano. GET `/api/jobs` lista estado, progresso e resultado. POST `/api/jobs/{job_id}/cancel` solicita cancelamento sem apagar trabalho já persistido. Jobs em execução ao reiniciar o processo são marcados como interrompidos.
 
+## Auxiliar de pesquisa opcional
+
+O laboratório funciona sem IA. Para habilitar assistência textual, configure `KISE_LOCAL_LLM_URL` e `KISE_LOCAL_LLM_MODEL` no ambiente do processo. O endpoint deve ser HTTP em loopback e usar `/api/chat` compatível com Ollama; exemplo em [.env.example](.env.example). Nenhuma chave ou autenticação é usada e chamadas para hosts externos são recusadas. O auxiliar pode resumir texto fornecido, estruturar hipóteses e comentar relatórios persistidos; a saída é não autoritativa, não altera os cálculos e não pode ser usada como sinal ou recomendação operacional. Falha do modelo é informada sem fallback silencioso.
+
+## Implantação
+
+O produto permanece local. Não há configuração de cloud nem automação de deploy nesta fase. Antes de qualquer proposta de hospedagem, revise [a lista de prontidão](docs/deployment-readiness.md), confirme autorização e orçamento e solicite aprovação específica. Nenhum recurso foi provisionado.
+
 [Investigação](docs/integrations/iq-option.md) · [ADR](docs/adr/001-local.md) · [Validação e pendências](docs/entrega.md) · [Segurança](SECURITY.md)

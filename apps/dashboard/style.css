@@ -215,6 +215,23 @@ time {
 #jobs {
   margin-top: 14px;
 }
+#research-assistant {
+  margin-top: 14px;
+}
+#assistant-form {
+  display: grid;
+  gap: 9px;
+  max-width: 760px;
+  margin-top: 16px;
+}
+#assistant-form input,
+#assistant-form textarea,
+#assistant-form select {
+  width: 100%;
+}
+#assistant-result {
+  white-space: pre-wrap;
+}
 #dataset-fields {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
