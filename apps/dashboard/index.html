@@ -114,17 +114,32 @@
     <section id="jobs">
       <div class="row">
         <h2>Experimentos em lote</h2>
-        <button id="start-job">Iniciar offline</button>
       </div>
       <p>Jobs persistidos; cancelamento mantém o estado consistente e reinício recupera trabalho incompleto.</p>
+      <form id="experiment-form">
+        <label for="experiment-dataset">Dataset aprovado</label>
+        <select id="experiment-dataset" required></select>
+        <p id="selected-dataset-meta">Selecione um dataset aprovado.</p>
+        <div id="period-fields">
+          <label>Treino — início (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="training_start" /></label>
+          <label>Treino — fim (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="training_end" /></label>
+          <label>Validação — início (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="validation_start" /></label>
+          <label>Validação — fim (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="validation_end" /></label>
+          <label>Holdout — início (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="holdout_start" /></label>
+          <label>Holdout — fim (hora local; enviado em UTC)<input required type="datetime-local" step="1" name="holdout_end" /></label>
+        </div>
+        <button class="primary" type="submit">Iniciar experimento offline</button>
+      </form>
       <div class="scroll">
         <table>
           <thead>
-            <tr><th>Job</th><th>Status</th><th>Progresso</th><th>Experimento</th><th>Resultado</th></tr>
+            <tr><th>Job</th><th>Status</th><th>Progresso</th><th>Experimento</th><th>Resultado</th><th>Ações</th></tr>
           </thead>
           <tbody id="job-rows"></tbody>
         </table>
       </div>
+      <h3>Relatório completo</h3>
+      <pre id="report-content" aria-live="polite">Selecione um relatório de job concluído.</pre>
     </section>
     <section id="research-assistant">
       <div class="row">

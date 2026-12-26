@@ -45,8 +45,27 @@ def test_panel(tmp_path):
             page.fill("[name=timezone]", "UTC")
             page.click("#dataset-form .primary")
             expect(page.locator("#dataset-rows")).to_contain_text("ds-")
-            page.click("#start-job")
+            expect(page.locator("#experiment-dataset")).to_have_value(
+                page.locator("#experiment-dataset option").nth(1).get_attribute("value")
+            )
+            expect(page.locator("#selected-dataset-meta")).to_contain_text(
+                "6 observações"
+            )
+            expect(page.locator("#selected-dataset-meta")).to_contain_text(
+                "não verificada independentemente"
+            )
+            page.click("#experiment-form .primary")
             expect(page.locator("#job-rows")).to_contain_text("job-", timeout=10000)
+            expect(page.locator("#job-rows")).to_contain_text(
+                "Relatório descritivo; hipótese não comprovada", timeout=10000
+            )
+            page.click("#job-rows button:has-text('Ver relatório')")
+            expect(page.locator("#report-content")).to_contain_text("coverage")
+            expect(page.locator("#report-content")).to_contain_text("synthetic")
+            expect(page.locator("#report-content")).to_contain_text("configuration")
+            expect(page.locator("#report-content")).to_contain_text(
+                "not independently verified"
+            )
             page.click("#configure")
             assert not errors, errors
             expect(page.locator("dialog").first).to_be_visible()

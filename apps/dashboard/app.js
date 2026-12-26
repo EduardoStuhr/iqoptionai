@@ -310,93 +310,221 @@ async function refreshDatasets() {
     const r = await fetch("/api/datasets", { signal: AbortSignal.timeout(4000) });
     if (!r.ok) throw Error();
     const s = await r.json();
-    $("#dataset-rows").innerHTML =
-      s.datasets
-        .map(
-          (d) =>
-            "<tr><td>" +
-            d.dataset_id +
-            "</td><td>" +
-            d.source_name +
-            "</td><td>" +
-            d.source_kind +
-            "</td><td>" +
-            d.instrument +
-            "</td><td>" +
-            d.record_count +
-            "</td><td>" +
-            d.status +
-            "</td></tr>",
-        )
-        .join("") ||
-      '<tr><td colspan="6">Nenhum dataset importado.</td></tr>';
+    const table = $("#dataset-rows");
+    table.replaceChildren();
+    const choices = s.datasets.filter((d) => d.status === "approved");
+    const select = $("#experiment-dataset");
+    const previous = select.value;
+    select.replaceChildren(new Option("Selecione dataset aprovado", ""));
+    choices.forEach((d) => {
+      select.add(new Option(
+        `${d.dataset_id} · ${d.instrument} · ${d.source_kind} · ${d.record_count} registros`,
+        d.dataset_id,
+      ));
+      const tr = document.createElement("tr");
+      [
+        d.dataset_id,
+        d.source_name,
+        d.source_kind,
+        d.instrument,
+        d.record_count,
+        d.status,
+      ].forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = String(value);
+        tr.append(cell);
+      });
+      table.append(tr);
+    });
+    const rejected = s.datasets.filter((d) => d.status !== "approved");
+    rejected.forEach((d) => {
+      const tr = document.createElement("tr");
+      [
+        d.dataset_id,
+        d.source_name,
+        d.source_kind,
+        d.instrument,
+        d.record_count,
+        `${d.status} · não utilizável`,
+      ].forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = String(value);
+        tr.append(cell);
+      });
+      table.append(tr);
+    });
+    if (!s.datasets.length) {
+      const tr = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 6;
+      cell.textContent = "Nenhum dataset importado.";
+      tr.append(cell);
+      table.append(tr);
+    }
+    if (choices.some((d) => d.dataset_id === previous)) {
+      select.value = previous;
+    } else if (choices.length === 1 && !previous) {
+      select.value = choices[0].dataset_id;
+      await configurePeriods(choices[0].dataset_id);
+    }
   } catch {
-    $("#dataset-rows").innerHTML =
-      '<tr><td colspan="6">Não foi possível consultar datasets.</td></tr>';
+    $("#dataset-rows").textContent = "Não foi possível consultar datasets.";
   }
 }
-  async function refreshJobs() {
-    try {
-      const r = await fetch("/api/jobs", { signal: AbortSignal.timeout(4000) });
-      if (!r.ok) throw Error();
-      const s = await r.json();
-      $("#job-rows").innerHTML =
-        s.jobs
-          .map(
-            (j) =>
-              "<tr><td>" +
-              j.job_id +
-              "</td><td>" +
-              j.status +
-              "</td><td>" +
-              j.progress +
-              "%</td><td>" +
-              (j.experiment_id || "—") +
-              "</td><td>" +
-              (j.result ? j.result.status : j.error || "—") +
-              "</td></tr>",
-          )
-          .join("") ||
-        '<tr><td colspan="5">Nenhum job criado.</td></tr>';
-    } catch {
-      $("#job-rows").innerHTML =
-        '<tr><td colspan="5">Não foi possível consultar jobs.</td></tr>';
+function localInputValue(timestamp) {
+  const date = new Date(timestamp);
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function inputAsUtc(value) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) throw Error("Informe todos os períodos.");
+  return date.toISOString();
+}
+async function configurePeriods(datasetId) {
+  if (!datasetId) return;
+  try {
+    const r = await fetch("/api/datasets/" + encodeURIComponent(datasetId), {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!r.ok) throw Error((await r.json()).detail || "Falha ao consultar dataset.");
+    const d = await r.json();
+    $("#selected-dataset-meta").textContent =
+      `${d.source_name} · ${d.source_kind} · ${d.instrument} / ${d.market_type} · ${d.observation_count} observações · ${d.interval_seconds ?? "cadência indisponível"} s · ${d.timezone} · referência declarada: ${d.source_reference || "não informada"} · direitos declarados: ${d.usage_rights || "não informados"} · SHA-256 ${d.sha256} · ${d.period_start} — ${d.period_end}. Procedência declarada pelo usuário; não verificada independentemente.`;
+    const first = Date.parse(d.period_start);
+    const interval = d.interval_seconds;
+    const exclusiveEnd = Date.parse(d.period_end) + interval * 1000;
+    if (!Number.isFinite(first) || !interval || exclusiveEnd <= first) {
+      throw Error("Dataset sem período/cadência utilizável.");
     }
+    const cut1 = first + Math.floor((exclusiveEnd - first) / 3);
+    const cut2 = first + Math.floor(((exclusiveEnd - first) * 2) / 3);
+    const boundaries = {
+      training_start: first,
+      training_end: cut1,
+      validation_start: cut1,
+      validation_end: cut2,
+      holdout_start: cut2,
+      holdout_end: exclusiveEnd,
+    };
+    Object.entries(boundaries).forEach(([name, value]) => {
+      $(`[name=${name}]`).value = localInputValue(value);
+    });
+  } catch (error) {
+    $("#selected-dataset-meta").textContent =
+      error.message || "Falha ao preparar períodos.";
   }
-  $("#start-job").onclick = async () => {
-    const datasets = await fetch("/api/datasets").then((r) => r.json());
-    const dataset = datasets.datasets.find((d) => d.status === "approved");
-    if (!dataset) {
-      $("#error").textContent =
-        "Importe um dataset aprovado antes de iniciar um experimento.";
-      return;
-    }
-    const r = await fetch("/api/jobs", {
+}
+$("#experiment-dataset").onchange = (e) => configurePeriods(e.target.value);
+$("#experiment-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const data = new FormData(e.target);
+  let spec;
+  try {
+    spec = {
+      dataset_id: $("#experiment-dataset").value,
+      hypothesis_id: "trend-description",
+      hypothesis_version: "1.0",
+      method_version: "descriptive-close-v1",
+      seed: 42,
+      training_start: inputAsUtc(data.get("training_start")),
+      training_end: inputAsUtc(data.get("training_end")),
+      validation_start: inputAsUtc(data.get("validation_start")),
+      validation_end: inputAsUtc(data.get("validation_end")),
+      holdout_start: inputAsUtc(data.get("holdout_start")),
+      holdout_end: inputAsUtc(data.get("holdout_end")),
+      assumptions: ["close-to-close descriptive return"],
+    };
+  } catch (error) {
+    $("#error").textContent = error.message || "Períodos inválidos.";
+    return;
+  }
+  if (!spec.dataset_id) {
+    $("#error").textContent = "Selecione um dataset aprovado.";
+    return;
+  }
+  try {
+    const response = await fetch("/api/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Kise": "local" },
-      body: JSON.stringify({
-        spec: {
-          dataset_id: dataset.dataset_id,
-          hypothesis_id: "trend-description",
-          hypothesis_version: "1.0",
-          method_version: "descriptive-close-v1",
-          seed: 42,
-          training_start: "2026-01-01T00:00:00Z",
-          training_end: "2026-01-01T00:01:00Z",
-          validation_start: "2026-01-01T00:01:00Z",
-          validation_end: "2026-01-01T00:02:30Z",
-          holdout_start: "2026-01-01T00:02:30Z",
-          holdout_end: "2026-01-01T00:04:00Z",
-          assumptions: ["close-to-close descriptive return"],
-        },
-      }),
+      body: JSON.stringify({ spec }),
     });
-    if (!r.ok) {
-      $("#error").textContent = (await r.json()).detail || "Falha ao iniciar job.";
+    const result = await response.json();
+    if (!response.ok) {
+      $("#error").textContent = result.detail || "Falha ao iniciar experimento.";
       return;
     }
+    $("#error").textContent =
+      "Job " + result.job_id + " iniciado. Conclusão não comprova hipótese.";
     await refreshJobs();
-  };
+  } catch (error) {
+    $("#error").textContent = error.message || "Falha ao iniciar experimento.";
+  }
+};
+async function refreshJobs() {
+  try {
+    const r = await fetch("/api/jobs", { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) throw Error();
+    const s = await r.json();
+    const table = $("#job-rows");
+    table.replaceChildren();
+    s.jobs.forEach((job) => {
+      const tr = document.createElement("tr");
+      const resultLabel =
+        job.status === "succeeded"
+          ? "Relatório descritivo; hipótese não comprovada"
+          : job.error || "—";
+      [
+        job.job_id,
+        job.status,
+        `${job.progress}%`,
+        job.experiment_id || "—",
+        resultLabel,
+      ].forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = String(value);
+        tr.append(cell);
+      });
+      const actions = document.createElement("td");
+      if (job.result) {
+        const button = document.createElement("button");
+        button.textContent = "Ver relatório";
+        button.onclick = () => {
+          $("#report-content").textContent = JSON.stringify(job.result, null, 2);
+        };
+        actions.append(button);
+      }
+      if (job.status === "queued" || job.status === "running") {
+        const button = document.createElement("button");
+        button.textContent = "Cancelar";
+        button.onclick = async () => {
+          const response = await fetch(
+            `/api/jobs/${encodeURIComponent(job.job_id)}/cancel`,
+            { method: "POST", headers: { "X-Kise": "local" } },
+          );
+          if (!response.ok) {
+            $("#error").textContent =
+              (await response.json()).detail || "Falha ao cancelar job.";
+          }
+          await refreshJobs();
+        };
+        actions.append(button);
+      }
+      tr.append(actions);
+      table.append(tr);
+    });
+    if (!s.jobs.length) {
+      const tr = document.createElement("tr");
+      const cell = document.createElement("td");
+      cell.colSpan = 6;
+      cell.textContent = "Nenhum job criado.";
+      tr.append(cell);
+      table.append(tr);
+    }
+  } catch {
+    $("#job-rows").textContent = "Não foi possível consultar jobs.";
+  }
+}
 $("#import-dataset").onclick = () => $("#dataset-dialog").showModal();
 $("#dataset-close").onclick = () => $("#dataset-dialog").close();
 $("#dataset-form").onsubmit = async (e) => {

@@ -1,8 +1,9 @@
 import hashlib
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -149,7 +150,7 @@ class ResearchStore:
                 dict(row)
                 for row in db.execute(
                     """
-                    SELECT timestamp_utc,close
+                    SELECT timestamp_utc,close,interval_seconds
                     FROM observations
                     WHERE dataset_id=? ORDER BY timestamp_utc
                     """,
@@ -158,6 +159,9 @@ class ResearchStore:
             ]
         if not rows:
             raise ValueError("Dataset aprovado não possui observações")
+        dataset_start = parse_utc(rows[0]["timestamp_utc"])
+        dataset_end = parse_utc(rows[-1]["timestamp_utc"])
+        dataset_interval = int(rows[0]["interval_seconds"])
 
         training = (parse_utc(spec.training_start), parse_utc(spec.training_end))
         validation = (
@@ -165,6 +169,10 @@ class ResearchStore:
             parse_utc(spec.validation_end),
         )
         holdout = (parse_utc(spec.holdout_start), parse_utc(spec.holdout_end))
+        if training[0] < dataset_start or holdout[1] > dataset_end + timedelta(
+            seconds=dataset_interval
+        ):
+            raise ValueError("Períodos devem estar dentro do intervalo do dataset")
         inside_holdout = [
             row
             for row in rows
@@ -215,7 +223,6 @@ class ResearchStore:
         )
         status = "inconclusive"
         if dataset["source_kind"] == "synthetic":
-            status = "inconclusive"
             audit_findings.append(
                 "Synthetic dataset: no market-historical conclusion permitted"
             )
@@ -223,11 +230,20 @@ class ResearchStore:
             status = "inconclusive"
             audit_findings.append("Insufficient sample in a required period")
         else:
-            status = (
-                "supported"
-                if holdout_metrics["mean_step_return"] is not None
-                else "inconclusive"
+            audit_findings.append(
+                "Descriptive metrics are not evidence that a hypothesis is proven"
             )
+
+        def coverage(period, values):
+            seconds = (period[1] - period[0]).total_seconds()
+            expected = max(0, math.ceil(seconds / dataset_interval))
+            observed = len(values)
+            return {
+                "observed_records": observed,
+                "expected_records": expected,
+                "ratio": round(observed / expected, 6) if expected else None,
+                "interval_seconds": dataset_interval,
+            }
 
         base = spec.model_dump() | {"code_version": CODE_VERSION}
         experiment_id = (
@@ -250,17 +266,28 @@ class ResearchStore:
                 "dataset_id": spec.dataset_id,
                 "source_name": dataset["source_name"],
                 "source_kind": dataset["source_kind"],
+                "source_reference": dataset["source_reference"],
+                "usage_rights": dataset["usage_rights"],
+                "instrument": dataset["instrument"],
+                "market_type": dataset["market_type"],
+                "timezone": dataset["timezone"],
                 "sha256": dataset["sha256"],
+                "period_start": dataset["period_start"],
+                "period_end": dataset["period_end"],
+                "record_count": dataset["record_count"],
+                "interval_seconds": dataset_interval,
+                "verification": "User-provided declaration; not independently verified",
             },
+            "configuration": base,
             "sample_size": {
                 "training": len(inside_training),
                 "validation": len(inside_validation),
                 "holdout": len(inside_holdout),
             },
             "coverage": {
-                "training": len(inside_training),
-                "validation": len(inside_validation),
-                "holdout": len(inside_holdout),
+                "training": coverage(training, inside_training),
+                "validation": coverage(validation, inside_validation),
+                "holdout": coverage(holdout, inside_holdout),
             },
             "metrics": {
                 "validation": validation_metrics,
@@ -272,6 +299,7 @@ class ResearchStore:
                 "No causality claim",
                 "No live-trading recommendation",
                 "Synthetic data does not measure market behavior",
+                "Source authorization and usage rights are not independently verified",
             ],
             "audit_findings": audit_findings,
             "created_at": utc_now(),

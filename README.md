@@ -58,9 +58,20 @@ O painel aceita CSV local UTF-8 na seção **Datasets**. O arquivo é identifica
 
 GET `/api/datasets` lista os manifestos. GET `/api/datasets/{dataset_id}` fornece o manifesto e uma prévia de observações. POST `/api/datasets/import` recebe JSON local com `filename`, `content_base64` e os metadados de procedência. Dados históricos autorizados exigem referência da fonte e direitos de uso.
 
+O importador valida UTF-8, colunas e linhas, timestamps crescentes e únicos,
+cadência constante, preços OHLC positivos e coerentes e correspondência entre
+metadados e registros. Arquivos vazios ou inválidos ficam em quarentena e não
+geram observações. Os metadados de fonte, referência e direitos são declarações
+fornecidas pelo usuário; o laboratório não consegue verificar a origem, a
+autorização ou a licença do arquivo. Séries rotuladas como sintéticas não podem
+ser importadas como históricas. No painel, escolha um dataset aprovado; os
+períodos de treino, validação e holdout são sugeridos a partir do intervalo
+disponível e podem ser ajustados. A consulta do experimento mostra proveniência,
+contagem, cobertura calculada pela cadência e o relatório JSON integral.
+
 ## Jobs offline
 
-POST `/api/jobs` inicia um experimento persistido em segundo plano. GET `/api/jobs` lista estado, progresso e resultado. POST `/api/jobs/{job_id}/cancel` solicita cancelamento sem apagar trabalho já persistido. Jobs em execução ao reiniciar o processo são marcados como interrompidos.
+POST `/api/jobs` inicia um experimento persistido em segundo plano. GET `/api/jobs` lista estado, progresso e resultado. POST `/api/jobs/{job_id}/cancel` solicita cancelamento sem apagar trabalho já persistido; repetir a mesma configuração retorna o mesmo job. Jobs que estavam em execução ao reiniciar o processo são registrados como falhos por interrupção, sem alegar que a análise foi concluída. A conclusão de um job não comprova uma hipótese.
 
 ## Auxiliar de pesquisa opcional
 

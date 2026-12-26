@@ -1,5 +1,7 @@
 import base64
 import json
+import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -7,6 +9,7 @@ from threading import Thread
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from apps.api.main import build
 from packages.assistant import AssistantStatus, LocalResearchAssistant
@@ -177,6 +180,110 @@ def test_dataset_import(tmp_path):
     assert (tmp_path / "datasets" / f"{first['sha256']}.csv").is_file()
 
 
+def test_dataset_rejects_empty_invalid_duplicate_and_false_origin(tmp_path):
+    store = DatasetStore(tmp_path / "datasets.db")
+    header = (
+        "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,"
+        "close,observation_status\n"
+    )
+
+    def import_text(text, **overrides):
+        values = {
+            "filename": "quality.csv",
+            "content_base64": base64.b64encode(text.encode()).decode("ascii"),
+            "source_name": "Quality fixture",
+            "source_kind": "synthetic",
+            "instrument": "EUR/USD",
+            "market_type": "synthetic",
+            "timezone": "UTC",
+        }
+        values.update(overrides)
+        return store.import_csv(DatasetImport(**values))
+
+    with pytest.raises(ValidationError):
+        DatasetImport(
+            filename="empty.csv",
+            content_base64="",
+            source_name="Empty",
+            source_kind="synthetic",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="UTC",
+        )
+    with pytest.raises(ValidationError):
+        DatasetImport(
+            filename="bad-timezone.csv",
+            content_base64="eA==",
+            source_name="Bad timezone",
+            source_kind="synthetic",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="Not/A_Timezone",
+        )
+    empty = import_text(header)
+    assert empty["status"] == "quarantined"
+    assert empty["record_count"] == 0
+    assert empty["quality_report"]["issues"][0]["type"] == "empty_dataset"
+
+    truncated = import_text(header + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1,2\n")
+    assert truncated["status"] == "quarantined"
+    assert any(
+        "Número de colunas" in issue.get("reason", "")
+        for issue in truncated["quality_report"]["issues"]
+    )
+
+    duplicate_header = import_text(
+        header.replace("close,observation_status", "close,close,observation_status")
+    )
+    assert duplicate_header["status"] == "quarantined"
+    assert any(
+        issue["type"] == "duplicate_columns"
+        for issue in duplicate_header["quality_report"]["issues"]
+    )
+
+    bad_price = import_text(
+        header + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,0,1,0,1,observed\n"
+    )
+    assert bad_price["status"] == "quarantined"
+    assert any(
+        "positivos" in issue.get("reason", "")
+        for issue in bad_price["quality_report"]["issues"]
+    )
+
+    duplicate = import_text(
+        header
+        + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1,2,0.5,1.5,observed\n"
+        + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1,2,0.5,1.5,observed\n"
+    )
+    assert duplicate["status"] == "quarantined"
+    assert any(
+        issue["type"] == "duplicate_timestamp"
+        for issue in duplicate["quality_report"]["issues"]
+    )
+
+    with pytest.raises(ValidationError):
+        DatasetImport(
+            filename="false-origin.csv",
+            content_base64="eA==",
+            source_name="Claim",
+            source_kind="authorized_historical",
+            source_reference="local-authority-note",
+            usage_rights="documented permission",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="UTC",
+        )
+    claimed_historical = import_text(
+        header + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1,2,0.5,1.5,observed\n",
+        source_kind="authorized_historical",
+        source_reference="local-source-reference",
+        usage_rights="claimed local permission",
+        market_type="OTC",
+    )
+    assert claimed_historical["status"] == "quarantined"
+    assert not claimed_historical["observations_preview"]
+
+
 def test_dataset_quarantine_and_api(tmp_path):
     bad = (
         "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,close,"
@@ -248,6 +355,16 @@ def test_research_experiment_is_reproducible(tmp_path):
     assert first == second
     assert first["status"] == "inconclusive"
     assert first["provenance"]["source_kind"] == "synthetic"
+    assert first["provenance"]["verification"].endswith("not independently verified")
+    assert first["provenance"]["sha256"] == dataset["sha256"]
+    assert first["configuration"]["dataset_id"] == dataset["dataset_id"]
+    assert first["configuration"]["holdout_end"] == spec.holdout_end
+    assert first["coverage"]["training"] == {
+        "observed_records": 1,
+        "expected_records": 1,
+        "ratio": 1.0,
+        "interval_seconds": 60,
+    }
     assert "Synthetic dataset" in " ".join(first["audit_findings"])
     assert research.snapshot(first["experiment_id"])["report"]["experiment_id"]
 
@@ -267,7 +384,7 @@ def test_research_period_validation(tmp_path):
         research.run(spec)
 
 
-def test_job_store_succeeds_and_cancels(tmp_path):
+def test_job_store_succeeds_cancels_recovers_and_is_idempotent(tmp_path, monkeypatch):
     db_path = tmp_path / "db"
     datasets = DatasetStore(db_path)
     csv = (
@@ -304,6 +421,8 @@ def test_job_store_succeeds_and_cancels(tmp_path):
         holdout_end="2026-01-01T00:04:00Z",
     )
     created = jobs.create(spec)
+    repeated = jobs.create(spec)
+    assert repeated["job_id"] == created["job_id"]
     for _ in range(100):
         current = jobs.snapshot(created["job_id"])
         if current["status"] in ("succeeded", "failed", "cancelled"):
@@ -315,6 +434,57 @@ def test_job_store_succeeds_and_cancels(tmp_path):
         assert current["result"]["status"] == "inconclusive"
     cancelled = jobs.cancel(current["job_id"])
     assert cancelled["status"] == current["status"]
+    reloaded = JobStore(db_path)
+    persisted = reloaded.snapshot(created["job_id"])
+    assert persisted["status"] == "succeeded"
+    assert persisted["result"]["experiment_id"] == current["experiment_id"]
+
+    with sqlite3.connect(db_path) as db:
+        created_row = db.execute(
+            "SELECT created_at,updated_at FROM research_jobs WHERE job_id=?",
+            (created["job_id"],),
+        ).fetchone()
+        db.execute(
+            """
+            INSERT INTO research_jobs(
+              job_id,experiment_id,spec,status,progress,result,error,
+              created_at,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                "job-recovery",
+                None,
+                json.dumps(spec.model_dump(), sort_keys=True),
+                "running",
+                10,
+                None,
+                None,
+                *created_row,
+            ),
+        )
+    recovered = JobStore(db_path).snapshot("job-recovery")
+    assert recovered["status"] == "failed"
+    assert "restart" in recovered["error"]
+    assert recovered["result"] is None
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def delayed(_):
+        started.set()
+        release.wait(timeout=2)
+        return {"experiment_id": "exp-cancelled", "status": "inconclusive"}
+
+    monkeypatch.setattr(reloaded.research, "run", delayed)
+    cancelable = reloaded.create(spec.model_copy(update={"seed": 100}))
+    assert started.wait(timeout=2)
+    assert reloaded.cancel(cancelable["job_id"])["status"] == "cancelled"
+    release.set()
+    for _ in range(100):
+        if reloaded.snapshot(cancelable["job_id"])["status"] == "cancelled":
+            break
+        time.sleep(0.01)
+    assert reloaded.snapshot(cancelable["job_id"])["status"] == "cancelled"
 
 
 def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):

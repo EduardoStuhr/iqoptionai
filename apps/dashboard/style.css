@@ -215,6 +215,45 @@ time {
 #jobs {
   margin-top: 14px;
 }
+#experiment-form {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+}
+#experiment-form > * {
+  min-width: 0;
+}
+#experiment-dataset {
+  width: 100%;
+}
+#selected-dataset-meta {
+  overflow-wrap: anywhere;
+}
+#period-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+#period-fields label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+}
+#period-fields input {
+  min-width: 0;
+  width: 100%;
+}
+#report-content {
+  max-height: 480px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #090d12;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+}
 #research-assistant {
   margin-top: 14px;
 }
@@ -338,6 +377,9 @@ p {
 @media (max-width: 700px) {
   #stats {
     grid-template-columns: 1fr 1fr;
+  }
+  #period-fields {
+    grid-template-columns: 1fr;
   }
   .metric,
   section {
