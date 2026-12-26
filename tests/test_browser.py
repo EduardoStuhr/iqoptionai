@@ -8,48 +8,59 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 
+def start_server(port, db_path):
+    url = f"http://127.0.0.1:{port}"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--port", str(port)],
+        env={**os.environ, "KISE_DB": str(db_path)},
+    )
+    for _ in range(100):
+        try:
+            with urlopen(url + "/api/health", timeout=1) as response:
+                if response.status == 200:
+                    return proc
+        except OSError:
+            time.sleep(0.1)
+    proc.terminate()
+    proc.wait(timeout=10)
+    raise AssertionError("Local API did not become ready.")
+
+
 def test_panel(tmp_path):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "apps.api.main:app", "--port", str(port)],
-        env={**os.environ, "KISE_DB": str(tmp_path / "browser.db")},
-    )
+    db_path = tmp_path / "browser.db"
+    proc = start_server(port, db_path)
     try:
-        for _ in range(100):
-            try:
-                with urlopen(url + "/api/health", timeout=1) as response:
-                    assert response.status == 200
-                break
-            except OSError:
-                time.sleep(0.1)
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.getenv("KISE_CHROMIUM"))
             page = browser.new_page()
             errors = []
+            outbound = []
             page.on("pageerror", lambda e: errors.append(str(e)))
+
+            def restrict_external(route):
+                if route.request.url.startswith(url):
+                    route.continue_()
+                else:
+                    outbound.append(route.request.url)
+                    route.abort()
+
+            page.route("**/*", restrict_external)
             page.goto(url)
+            assert not errors, errors
             expect(page.locator("#arena tbody tr")).to_have_count(6)
             expect(page.locator("#assistant-status")).to_contain_text("Desativado")
-            expect(page.locator("#dataset-rows")).to_contain_text("Nenhum dataset")
-            page.click("#import-dataset")
-            page.set_input_files(
-                "[name=dataset_file]",
-                "fixtures/synthetic/dataset-example.csv",
-            )
-            page.fill("[name=source_name]", "Fixture sintética de browser")
-            page.fill("[name=instrument]", "EUR/USD")
-            page.fill("[name=market_type]", "synthetic")
-            page.fill("[name=timezone]", "UTC")
-            page.click("#dataset-form .primary")
-            expect(page.locator("#dataset-rows")).to_contain_text("ds-")
+            page.click("#demo-dataset")
+            expect(page.locator("#dataset-rows")).to_contain_text("720")
+            expect(page.locator("#experiment-dataset option")).to_have_count(2)
             expect(page.locator("#experiment-dataset")).to_have_value(
                 page.locator("#experiment-dataset option").nth(1).get_attribute("value")
             )
             expect(page.locator("#selected-dataset-meta")).to_contain_text(
-                "6 observações"
+                "720 observações"
             )
             expect(page.locator("#selected-dataset-meta")).to_contain_text(
                 "não verificada independentemente"
@@ -71,6 +82,7 @@ def test_panel(tmp_path):
             expect(page.locator("#report-content")).to_contain_text(
                 '"hypothesis_id": "mean-reversion"'
             )
+            expect(page.locator("#report-content")).to_contain_text('"training": 240')
             page.click("#configure")
             assert not errors, errors
             expect(page.locator("dialog").first).to_be_visible()
@@ -82,8 +94,14 @@ def test_panel(tmp_path):
             expect(page.locator("#events")).to_contain_text("resultado", timeout=12000)
             page.click("#play")
             expect(page.locator("#status")).to_contain_text("Pausado")
+            proc.terminate()
+            proc.wait(timeout=10)
+            proc = start_server(port, db_path)
             page.reload()
             expect(page.locator("#status")).to_contain_text("Pausado")
+            expect(page.locator("#job-rows")).to_contain_text(
+                "Relatório retrospectivo; hipótese não validada"
+            )
             page.click("#play")
             expect(page.locator("#status")).to_contain_text("Em execução")
             page.click("#stop")
@@ -94,6 +112,7 @@ def test_panel(tmp_path):
             page.set_viewport_size({"width": 375, "height": 812})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors
+            assert not outbound
             browser.close()
     finally:
         proc.terminate()
