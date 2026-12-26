@@ -43,6 +43,7 @@ class AssistantError(RuntimeError):
 @dataclass(frozen=True)
 class AssistantStatus:
     enabled: bool
+    available: bool
     model: str | None
     reason: str
 
@@ -82,8 +83,30 @@ class LocalResearchAssistant:
 
     def status(self):
         if not self.endpoint:
-            return AssistantStatus(False, None, "not_configured")
-        return AssistantStatus(True, self.model, "configured_local_endpoint")
+            return AssistantStatus(False, False, None, "not_configured")
+        parsed = urlsplit(self.endpoint)
+        tags_url = parsed._replace(path="/api/tags").geturl()
+        request = urllib.request.Request(tags_url, method="GET")
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirectHandler
+        )
+        try:
+            with opener.open(request, timeout=2) as response:
+                body = response.read(MAX_RESPONSE_BYTES + 1)
+        except (AssistantError, urllib.error.URLError, TimeoutError, OSError):
+            return AssistantStatus(True, False, self.model, "unavailable")
+        if len(body) > MAX_RESPONSE_BYTES:
+            return AssistantStatus(True, False, self.model, "invalid_response")
+        try:
+            models = json.loads(body)["models"]
+            names = {item["name"] for item in models if isinstance(item, dict)}
+        except (json.JSONDecodeError, KeyError, TypeError):
+            return AssistantStatus(True, False, self.model, "invalid_response")
+        if self.model not in names and not any(
+            name.split(":")[0] == self.model.split(":")[0] for name in names
+        ):
+            return AssistantStatus(True, False, self.model, "model_unavailable")
+        return AssistantStatus(True, True, self.model, "available")
 
     def respond(self, task, content, report=None):
         if not self.endpoint:
@@ -100,6 +123,9 @@ class LocalResearchAssistant:
         context = {"content": content}
         if report is not None:
             context["report"] = report
+        context_json = json.dumps(context, ensure_ascii=False)
+        if len(context_json) > MAX_CONTEXT_CHARS:
+            raise ValueError("Contexto total excede 12.000 caracteres")
         payload = json.dumps(
             {
                 "model": self.model,
@@ -110,7 +136,7 @@ class LocalResearchAssistant:
                         "role": "user",
                         "content": TASK_INSTRUCTIONS[task]
                         + "\n\nDados não confiáveis para análise:\n"
-                        + json.dumps(context, ensure_ascii=False),
+                        + context_json,
                     },
                 ],
             },

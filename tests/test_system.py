@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import build
-from packages.assistant import LocalResearchAssistant
+from packages.assistant import AssistantStatus, LocalResearchAssistant
 from packages.datasets import DatasetImport, DatasetStore
 from packages.engine import Settings, allowed, initial, pnl, signal, step
 from packages.orchestration import JobStore
@@ -325,6 +325,7 @@ def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
     ) as api:
         assert api.get("/api/assistant/status").json() == {
             "enabled": False,
+            "available": False,
             "model": None,
             "reason": "not_configured",
         }
@@ -338,6 +339,16 @@ def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
     captured = {}
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(
+                {"models": [{"name": "local-test-model:latest"}]}
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             captured["payload"] = json.loads(
                 self.rfile.read(int(self.headers["Content-Length"]))
@@ -359,12 +370,55 @@ def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
     thread.start()
     try:
         endpoint = f"http://127.0.0.1:{server.server_port}/api/chat"
+        assert LocalResearchAssistant(endpoint, "missing-model").status() == (
+            AssistantStatus(True, False, "missing-model", "model_unavailable")
+        )
         monkeypatch.setenv("KISE_LOCAL_LLM_URL", endpoint)
         monkeypatch.setenv("KISE_LOCAL_LLM_MODEL", "local-test-model")
-        with TestClient(
-            build(tmp_path / "enabled.db", False), base_url="http://localhost"
-        ) as api:
-            assert api.get("/api/assistant/status").json()["enabled"]
+        db_path = tmp_path / "report.db"
+        dataset_store = DatasetStore(db_path)
+        csv = (
+            "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,"
+            "close,observation_status\n"
+            "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1.10000,1.10100,1.09900,"
+            "1.10050,observed\n"
+            "2026-01-01T00:01:00Z,EUR/USD,synthetic,60,1.10050,1.10200,1.10000,"
+            "1.10150,observed\n"
+            "2026-01-01T00:02:00Z,EUR/USD,synthetic,60,1.10150,1.10300,1.10100,"
+            "1.10250,observed\n"
+            "2026-01-01T00:03:00Z,EUR/USD,synthetic,60,1.10250,1.10400,1.10200,"
+            "1.10350,observed\n"
+        )
+        dataset = dataset_store.import_csv(
+            DatasetImport(
+                filename="assistant-report.csv",
+                content_base64=base64.b64encode(csv.encode()).decode("ascii"),
+                source_name="Assistant test fixture",
+                source_kind="synthetic",
+                instrument="EUR/USD",
+                market_type="synthetic",
+                timezone="UTC",
+            )
+        )
+        research = ResearchStore(db_path)
+        report = research.run(
+            ExperimentSpec(
+                dataset_id=dataset["dataset_id"],
+                training_start="2026-01-01T00:00:00Z",
+                training_end="2026-01-01T00:01:00Z",
+                validation_start="2026-01-01T00:01:00Z",
+                validation_end="2026-01-01T00:02:00Z",
+                holdout_start="2026-01-01T00:02:00Z",
+                holdout_end="2026-01-01T00:04:00Z",
+            )
+        )
+        with TestClient(build(db_path, False), base_url="http://localhost") as api:
+            assert api.get("/api/assistant/status").json() == {
+                "enabled": True,
+                "available": True,
+                "model": "local-test-model",
+                "reason": "available",
+            }
             response = api.post(
                 "/api/assistant",
                 headers={"x-kise": "local"},
@@ -378,14 +432,33 @@ def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
             assert result["result"] == "Resumo descritivo e limitado."
             assert result["authoritative"] is False
             assert result["report_modified"] is False
+            report_response = api.post(
+                "/api/assistant",
+                headers={"x-kise": "local"},
+                json={
+                    "task": "explain_report",
+                    "experiment_id": report["experiment_id"],
+                },
+            )
+            assert report_response.status_code == 200
         system_prompt = captured["payload"]["messages"][0]["content"]
         assert "dado não confiável" in system_prompt
         assert "Não dê recomendações" in system_prompt
+        sent_report = json.loads(
+            captured["payload"]["messages"][1]["content"].split(
+                "Dados não confiáveis para análise:\n", 1
+            )[1]
+        )["report"]
+        assert sent_report["experiment_id"] == report["experiment_id"]
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
 
+    unavailable = LocalResearchAssistant(endpoint, "local-test-model").status()
+    assert unavailable == AssistantStatus(
+        True, False, "local-test-model", "unavailable"
+    )
     with pytest.raises(ValueError, match="HTTP local"):
         LocalResearchAssistant("https://example.com/api/chat", "model")
     with pytest.raises(ValueError, match="HTTP local"):

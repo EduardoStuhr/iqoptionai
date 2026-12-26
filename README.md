@@ -64,7 +64,7 @@ POST `/api/jobs` inicia um experimento persistido em segundo plano. GET `/api/jo
 
 ## Auxiliar de pesquisa opcional
 
-O laboratório funciona sem IA. Para habilitar assistência textual, configure `KISE_LOCAL_LLM_URL` e `KISE_LOCAL_LLM_MODEL` no ambiente do processo. O endpoint deve ser HTTP em loopback e usar `/api/chat` compatível com Ollama; exemplo em [.env.example](.env.example). Nenhuma chave ou autenticação é usada e chamadas para hosts externos são recusadas. O auxiliar pode resumir texto fornecido, estruturar hipóteses e comentar relatórios persistidos; a saída é não autoritativa, não altera os cálculos e não pode ser usada como sinal ou recomendação operacional. Falha do modelo é informada sem fallback silencioso.
+O laboratório funciona sem IA. Para habilitar assistência textual, configure `KISE_LOCAL_LLM_URL` e `KISE_LOCAL_LLM_MODEL` no ambiente do processo. O endpoint deve ser HTTP em loopback e usar `/api/chat` compatível com Ollama; exemplo em [.env.example](.env.example). O painel distingue auxiliar desativado, modelo disponível, modelo ausente e serviço indisponível. Nenhuma chave ou autenticação é usada e chamadas para hosts externos são recusadas. O auxiliar pode resumir texto fornecido, estruturar hipóteses e comentar relatórios persistidos; a saída é não autoritativa, não altera os cálculos e não pode ser usada como sinal ou recomendação operacional. Falha do modelo é informada sem fallback silencioso. Os testes cobrem um serviço HTTP local simulado; um modelo real não foi instalado nem testado.
 
 ## Implantação
 
