@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from packages.datasets import MAX_DATASET_RECORDS
 from packages.schema import upgrade_schema
 
 METHOD_VERSION = "retrospective-forecast-v1"
@@ -150,9 +151,13 @@ def forecast_metrics(samples):
     }
 
 
-def evaluate_forecasts(rows, training, validation, holdout, hypothesis_id):
+def evaluate_forecasts(
+    rows, training, validation, holdout, hypothesis_id, check_cancel=None
+):
     returns = []
     for index in range(1, len(rows)):
+        if index % 256 == 0 and check_cancel:
+            check_cancel()
         previous_close = float(rows[index - 1]["close"])
         actual = (float(rows[index]["close"]) - previous_close) / previous_close
         if not math.isfinite(actual):
@@ -164,9 +169,17 @@ def evaluate_forecasts(rows, training, validation, holdout, hypothesis_id):
                 "actual": actual,
             }
         )
-    training_samples = [
-        item for item in returns if training[0] <= item["timestamp"] < training[1]
-    ]
+
+    def select_returns(period):
+        selected = []
+        for index, item in enumerate(returns):
+            if index % 256 == 0 and check_cancel:
+                check_cancel()
+            if period[0] <= item["timestamp"] < period[1]:
+                selected.append(item)
+        return selected
+
+    training_samples = select_returns(training)
     training_returns = [item["actual"] for item in training_samples]
     training_mean = (
         sum(training_returns) / len(training_returns) if training_returns else None
@@ -180,6 +193,8 @@ def evaluate_forecasts(rows, training, validation, holdout, hypothesis_id):
 
     neighbor_pairs = []
     for item in training_samples:
+        if len(neighbor_pairs) % 256 == 0 and check_cancel:
+            check_cancel()
         previous_position = item["position"] - 1
         if previous_position >= 0:
             neighbor_pairs.append(
@@ -231,13 +246,13 @@ def evaluate_forecasts(rows, training, validation, holdout, hypothesis_id):
 
     result = {"periods": {}, "comparisons": {}, "negative_results": []}
     for period_name, period in (("validation", validation), ("holdout", holdout)):
-        period_samples = [
-            item for item in returns if period[0] <= item["timestamp"] < period[1]
-        ]
+        period_samples = select_returns(period)
         forecast_samples = []
         zero_baseline = []
         training_mean_baseline = []
-        for item in period_samples:
+        for index, item in enumerate(period_samples):
+            if index % 256 == 0 and check_cancel:
+                check_cancel()
             history = returns[max(0, item["position"] - 3) : item["position"]]
             predicted = hypothesis_prediction(history)
             if predicted is None:
@@ -381,9 +396,11 @@ class ResearchStore:
         if not exists:
             raise ValueError("Hipótese e versão não encontradas no catálogo")
 
-    def run(self, spec):
+    def run(self, spec, check_cancel=None):
         self.validate_periods(spec)
         self.validate_hypothesis(spec)
+        if check_cancel:
+            check_cancel()
         hypothesis_key = (spec.hypothesis_id, spec.hypothesis_version)
         with session(self.db_path) as db:
             db.row_factory = sqlite3.Row
@@ -410,11 +427,15 @@ class ResearchStore:
                     """
                     SELECT timestamp_utc,close,interval_seconds
                     FROM observations
-                    WHERE dataset_id=? ORDER BY timestamp_utc
+                    WHERE dataset_id=? ORDER BY timestamp_utc LIMIT ?
                     """,
-                    (spec.dataset_id,),
+                    (spec.dataset_id, MAX_DATASET_RECORDS + 1),
                 ).fetchall()
             ]
+        if len(rows) > MAX_DATASET_RECORDS:
+            raise ValueError(
+                f"Dataset excede o limite de {MAX_DATASET_RECORDS} observações."
+            )
         if not rows:
             raise ValueError("Dataset aprovado não possui observações")
         dataset_start = parse_utc(rows[0]["timestamp_utc"])
@@ -431,21 +452,22 @@ class ResearchStore:
             seconds=dataset_interval
         ):
             raise ValueError("Períodos devem estar dentro do intervalo do dataset")
-        inside_holdout = [
-            row
-            for row in rows
-            if holdout[0] <= parse_utc(row["timestamp_utc"]) < holdout[1]
-        ]
-        inside_validation = [
-            row
-            for row in rows
-            if validation[0] <= parse_utc(row["timestamp_utc"]) < validation[1]
-        ]
-        inside_training = [
-            row
-            for row in rows
-            if training[0] <= parse_utc(row["timestamp_utc"]) < training[1]
-        ]
+        selected = {"training": [], "validation": [], "holdout": []}
+        for index, row in enumerate(rows):
+            if index % 256 == 0 and check_cancel:
+                check_cancel()
+            timestamp = parse_utc(row["timestamp_utc"])
+            for name, period in (
+                ("training", training),
+                ("validation", validation),
+                ("holdout", holdout),
+            ):
+                if period[0] <= timestamp < period[1]:
+                    selected[name].append(row)
+                    break
+        inside_training = selected["training"]
+        inside_validation = selected["validation"]
+        inside_holdout = selected["holdout"]
 
         audit_findings = []
         if set(row["timestamp_utc"] for row in inside_holdout) & set(
@@ -460,11 +482,16 @@ class ResearchStore:
                     "mean_close": None,
                     "mean_step_return": None,
                 }
-            closes = [float(row["close"]) for row in values]
-            returns = [
-                (closes[i] - closes[i - 1]) / closes[i - 1]
-                for i in range(1, len(closes))
-            ]
+            closes = []
+            for index, row in enumerate(values):
+                if index % 256 == 0 and check_cancel:
+                    check_cancel()
+                closes.append(float(row["close"]))
+            returns = []
+            for index in range(1, len(closes)):
+                if index % 256 == 0 and check_cancel:
+                    check_cancel()
+                returns.append((closes[index] - closes[index - 1]) / closes[index - 1])
             mean = sum(returns) / len(returns) if returns else None
             return {
                 "sample_size": len(values),
@@ -475,7 +502,12 @@ class ResearchStore:
         validation_metrics = descriptive(inside_validation)
         holdout_metrics = descriptive(inside_holdout)
         retrospective_evaluation = evaluate_forecasts(
-            rows, training, validation, holdout, spec.hypothesis_id
+            rows,
+            training,
+            validation,
+            holdout,
+            spec.hypothesis_id,
+            check_cancel,
         )
         sufficient = (
             len(inside_training) >= 2
@@ -502,6 +534,8 @@ class ResearchStore:
         )
 
         def coverage(period, values):
+            if check_cancel:
+                check_cancel()
             seconds = (period[1] - period[0]).total_seconds()
             expected = max(0, math.ceil(seconds / dataset_interval))
             observed = len(values)
@@ -574,6 +608,8 @@ class ResearchStore:
             "created_at": utc_now(),
         }
         with session(self.db_path) as db:
+            if check_cancel:
+                check_cancel()
             db.execute(
                 """
                 INSERT INTO research_experiments(
