@@ -1,10 +1,15 @@
+import base64
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import build
+from packages.datasets import DatasetImport, DatasetStore
 from packages.engine import Settings, allowed, initial, pnl, signal, step
+from packages.orchestration import JobStore
+from packages.research import ExperimentSpec, ResearchStore
 from packages.store import Conflict, Store
 
 
@@ -112,7 +117,10 @@ def test_rollback(tmp_path, monkeypatch):
 def test_api(tmp_path):
     with TestClient(build(tmp_path / "db", False), base_url="http://localhost") as api:
         h = {"x-kise": "local"}
-        assert api.get("/api/health").json()["simulation"]
+        health = api.get("/api/health").json()
+        assert health["simulation"]
+        assert health["source_kind"] == "synthetic"
+        assert health["authorized_historical"] is False
         assert api.post("/api/start/0", json={}).status_code == 403
         assert (
             api.post(
@@ -134,6 +142,175 @@ def test_api(tmp_path):
         assert api.post("/api/start/0", json={}, headers=h).status_code == 409
         assert api.post("/api/stop/1", headers=h).status_code == 200
         assert api.get("/api/export/1").json()["events"][-1]["kind"] == "stop"
+
+
+def test_dataset_import(tmp_path):
+    store = DatasetStore(tmp_path / "db")
+    csv = (
+        "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,close,"
+        "observation_status\n"
+        "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1.10000,1.10100,1.09900,"
+        "1.10050,observed\n"
+        "2026-01-01T00:01:00Z,EUR/USD,synthetic,60,1.10050,1.10200,1.10000,"
+        "1.10150,observed\n"
+    )
+    spec = DatasetImport(
+        filename="fixture.csv",
+        content_base64=base64.b64encode(csv.encode("utf-8")).decode("ascii"),
+        source_name="Fixture sintética",
+        source_kind="synthetic",
+        instrument="EUR/USD",
+        market_type="synthetic",
+        timezone="UTC",
+    )
+    first = store.import_csv(spec)
+    second = store.import_csv(spec)
+    assert first["dataset_id"] == second["dataset_id"]
+    assert first["sha256"] == second["sha256"]
+    assert first["status"] == "approved"
+    assert first["record_count"] == 2
+    assert len(store.list()) == 1
+    assert (tmp_path / "datasets" / f"{first['sha256']}.csv").is_file()
+
+
+def test_dataset_quarantine_and_api(tmp_path):
+    bad = (
+        "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,close,"
+        "observation_status\n"
+        "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1.10000,1.09900,1.10100,"
+        "1.10050,observed\n"
+    )
+    with TestClient(build(tmp_path / "db", False), base_url="http://localhost") as api:
+        h = {"x-kise": "local"}
+        r = api.post(
+            "/api/datasets/import",
+            headers=h,
+            json={
+                "filename": "bad.csv",
+                "content_base64": base64.b64encode(bad.encode()).decode("ascii"),
+                "source_name": "Teste inválido",
+                "source_kind": "synthetic",
+                "instrument": "EUR/USD",
+                "market_type": "synthetic",
+                "timezone": "UTC",
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["status"] == "quarantined"
+        assert r.json()["quality_report"]["issues"]
+        assert api.get("/api/datasets").json()["datasets"]
+        assert api.get(f"/api/datasets/{r.json()['dataset_id']}").status_code == 200
+
+
+def test_research_experiment_is_reproducible(tmp_path):
+    db_path = tmp_path / "db"
+    datasets = DatasetStore(db_path)
+    csv = (
+        "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,"
+        "close,observation_status\n"
+        "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1.10000,1.10100,1.09900,"
+        "1.10050,observed\n"
+        "2026-01-01T00:01:00Z,EUR/USD,synthetic,60,1.10050,1.10200,1.10000,"
+        "1.10150,observed\n"
+        "2026-01-01T00:02:00Z,EUR/USD,synthetic,60,1.10150,1.10300,1.10100,"
+        "1.10250,observed\n"
+        "2026-01-01T00:03:00Z,EUR/USD,synthetic,60,1.10250,1.10400,1.10200,"
+        "1.10350,observed\n"
+    )
+    spec_data = DatasetImport(
+        filename="research.csv",
+        content_base64=base64.b64encode(csv.encode()).decode("ascii"),
+        source_name="Fixture sintética",
+        source_kind="synthetic",
+        instrument="EUR/USD",
+        market_type="synthetic",
+        timezone="UTC",
+    )
+    dataset = datasets.import_csv(spec_data)
+    research = ResearchStore(db_path)
+    spec = ExperimentSpec(
+        dataset_id=dataset["dataset_id"],
+        seed=42,
+        training_start="2026-01-01T00:00:00Z",
+        training_end="2026-01-01T00:01:00Z",
+        validation_start="2026-01-01T00:01:00Z",
+        validation_end="2026-01-01T00:02:30Z",
+        holdout_start="2026-01-01T00:02:30Z",
+        holdout_end="2026-01-01T00:04:00Z",
+        assumptions=["close-to-close descriptive return"],
+    )
+    first = research.run(spec)
+    second = research.run(spec)
+    assert first == second
+    assert first["status"] == "inconclusive"
+    assert first["provenance"]["source_kind"] == "synthetic"
+    assert "Synthetic dataset" in " ".join(first["audit_findings"])
+    assert research.snapshot(first["experiment_id"])["report"]["experiment_id"]
+
+
+def test_research_period_validation(tmp_path):
+    research = ResearchStore(tmp_path / "db")
+    spec = ExperimentSpec(
+        dataset_id="missing",
+        training_start="2026-01-02T00:00:00Z",
+        training_end="2026-01-03T00:00:00Z",
+        validation_start="2026-01-01T00:00:00Z",
+        validation_end="2026-01-02T00:00:00Z",
+        holdout_start="2026-01-03T00:00:00Z",
+        holdout_end="2026-01-04T00:00:00Z",
+    )
+    with pytest.raises(ValueError, match="cronológicos"):
+        research.run(spec)
+
+
+def test_job_store_succeeds_and_cancels(tmp_path):
+    db_path = tmp_path / "db"
+    datasets = DatasetStore(db_path)
+    csv = (
+        "timestamp_utc,instrument,market_type,interval_seconds,open,high,low,"
+        "close,observation_status\n"
+        "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1.10000,1.10100,1.09900,"
+        "1.10050,observed\n"
+        "2026-01-01T00:01:00Z,EUR/USD,synthetic,60,1.10050,1.10200,1.10000,"
+        "1.10150,observed\n"
+        "2026-01-01T00:02:00Z,EUR/USD,synthetic,60,1.10150,1.10300,1.10100,"
+        "1.10250,observed\n"
+        "2026-01-01T00:03:00Z,EUR/USD,synthetic,60,1.10250,1.10400,1.10200,"
+        "1.10350,observed\n"
+    )
+    dataset = datasets.import_csv(
+        DatasetImport(
+            filename="jobs.csv",
+            content_base64=base64.b64encode(csv.encode()).decode("ascii"),
+            source_name="Fixture de jobs",
+            source_kind="synthetic",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="UTC",
+        )
+    )
+    jobs = JobStore(db_path)
+    spec = ExperimentSpec(
+        dataset_id=dataset["dataset_id"],
+        training_start="2026-01-01T00:00:00Z",
+        training_end="2026-01-01T00:01:00Z",
+        validation_start="2026-01-01T00:01:00Z",
+        validation_end="2026-01-01T00:02:30Z",
+        holdout_start="2026-01-01T00:02:30Z",
+        holdout_end="2026-01-01T00:04:00Z",
+    )
+    created = jobs.create(spec)
+    for _ in range(100):
+        current = jobs.snapshot(created["job_id"])
+        if current["status"] in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.01)
+    assert current["status"] in ("succeeded", "failed")
+    if current["status"] == "succeeded":
+        assert current["progress"] == 100
+        assert current["result"]["status"] == "inconclusive"
+    cancelled = jobs.cancel(current["job_id"])
+    assert cancelled["status"] == current["status"]
 
 
 def test_offline_control(tmp_path):

@@ -209,6 +209,27 @@ time {
 #download {
   font-size: 13px;
 }
+#datasets {
+  margin-top: 14px;
+}
+#jobs {
+  margin-top: 14px;
+}
+#dataset-fields {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin: 16px 0;
+}
+#dataset-fields label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+}
+#dataset-fields input,
+#dataset-fields select {
+  width: 100%;
+}
 .scroll,
 #events {
   overflow: auto;

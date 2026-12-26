@@ -18,7 +18,7 @@ ROLES = {
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     mode: Literal["simulation"] = "simulation"
-    asset: Literal["EUR/USD OTC", "USD/BRL OTC"] = "EUR/USD OTC"
+    asset: Literal["EUR/USD Sintético", "USD/BRL Sintético"] = "EUR/USD Sintético"
     seed: int = Field(42, ge=0, le=999999)
     capital: int = Field(10000, ge=100, le=1000000)
     stake: int = Field(10, ge=1, le=10000)

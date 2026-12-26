@@ -1,6 +1,6 @@
 {
   "mode": "simulation",
-  "asset": "EUR/USD OTC",
+  "asset": "EUR/USD Sintético",
   "seed": 42,
   "capital": 10000,
   "stake": 10,

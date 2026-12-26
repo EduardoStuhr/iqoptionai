@@ -1,4 +1,4 @@
-# Kise Trader AI
+# Kise Market Lab
 
 Fundação local para pesquisa com preços sintéticos. Requer Python 3.12 de 64 bits e internet apenas para instalar dependências. Não pede conta ou senha.
 
@@ -27,9 +27,9 @@ O servidor continua com a aba fechada enquanto o computador estiver acordado e o
 
 ## Experimento
 
-[Configuração inicial](configs/default.json) para banco vazio. Ao iniciar de novo pelo painel, os últimos parâmetros ficam pré-selecionados. Um ativo por ensaio. EUR/USD OTC e USD/BRL OTC são rótulos de séries geradas localmente. Os primeiros 360 segundos aquecem os indicadores. Alta ou baixa correta rende 85% do valor, erro perde a entrada e empate devolve o valor integral. O saldo é liquidado no vencimento. A exposição é limitada a uma entrada por carteira. Dia virtual de 86.400 passos contado desde o começo. As perdas diária e total usam 2% e 5% da banca inicial como orçamentos, medidos contra saldo de início do dia e saldo inicial, respectivamente. Drawdown mede queda desde o pico e pode ultrapassar a perda diária. Quando todas as carteiras atingem a meta ou ficam bloqueadas o ensaio termina.
+[Configuração inicial](configs/default.json) para banco vazio. Ao iniciar de novo pelo painel, os últimos parâmetros ficam pré-selecionados. Um ativo por ensaio. EUR/USD Sintético e USD/BRL Sintético são rótulos exclusivos de séries geradas localmente, não cotações OTC, spot ou de corretora. Os primeiros 360 segundos aquecem os indicadores. Alta ou baixa correta rende 85% do valor, erro perde a entrada e empate devolve o valor integral. O saldo é liquidado no vencimento. A exposição é limitada a uma entrada por carteira. Dia virtual de 86.400 passos contado desde o começo. As perdas diária e total usam 2% e 5% da banca inicial como orçamentos, medidos contra saldo de início do dia e saldo inicial, respectivamente. Drawdown mede queda desde o pico e pode ultrapassar a perda diária. Quando todas as carteiras atingem a meta ou ficam bloqueadas o ensaio termina.
 
-Alpha segue média móvel, Beta inverte o sinal, Gamma usa vizinhos históricos com alvo de um segundo, Delta observa rompimentos e Omega combina tendência e impulso. Controle usa sorteio reproduzível em carteira à parte. São regras experimentais sem treinamento validado para Blitz. US$ 60.000 agregam seis carteiras de US$ 10.000. Os totais incluem o controle. A série não replica a distribuição OTC.
+Alpha segue média móvel, Beta inverte o sinal, Gamma usa vizinhos históricos com alvo de um segundo, Delta observa rompimentos e Omega combina tendência e impulso. Controle usa sorteio reproduzível em carteira à parte. São regras experimentais sem treinamento validado em mercado. US$ 60.000 agregam seis carteiras de US$ 10.000. Os totais incluem o controle. A série não representa ou replica qualquer distribuição de mercado.
 
 ## Operação e desenvolvimento
 
@@ -51,5 +51,15 @@ No Windows, substitua python pelo executável da .venv. Para testes com Chromium
 Banco SQLite data/kise.db. KISE_DB pode alterar o caminho no ambiente de todos os processos. Para backup, rode python -m scripts.maintenance backup com a venv ativa. O comando gera uma cópia verificada ao lado do banco. Para restaurar, desligue o servidor, preserve o banco atual e copie o backup para o caminho configurado. Nunca rode duas instâncias no mesmo banco. A migração 001 guarda estado por experimento e eventos por passo, com UTC e tempo virtual. O JSON completo é montado em memória. Monitore espaço e tamanho das exportações.
 
 GET /api/health indica disponibilidade, GET /api/state retorna o estado e GET /api/export/{id} exporta o histórico. A interface envia POST /api/{ação}/{id_atual} com X-Kise local. Iniciar usa start e os parâmetros JSON, com id 0 para banco vazio. pause, resume e stop não recebem corpo. Estado obsoleto ou transição inválida retorna 409. Não há conector ou endpoint de ordens externas.
+
+## Datasets locais
+
+O painel aceita CSV local UTF-8 na seção **Datasets**. O arquivo é identificado por SHA-256, gravado em `data/datasets/` sem substituição e registrado em SQLite. Arquivos em quarentena não recebem observações. Reimportar o mesmo conteúdo retorna o mesmo `dataset_id` sem duplicidade.
+
+GET `/api/datasets` lista os manifestos. GET `/api/datasets/{dataset_id}` fornece o manifesto e uma prévia de observações. POST `/api/datasets/import` recebe JSON local com `filename`, `content_base64` e os metadados de procedência. Dados históricos autorizados exigem referência da fonte e direitos de uso.
+
+## Jobs offline
+
+POST `/api/jobs` inicia um experimento persistido em segundo plano. GET `/api/jobs` lista estado, progresso e resultado. POST `/api/jobs/{job_id}/cancel` solicita cancelamento sem apagar trabalho já persistido. Jobs em execução ao reiniciar o processo são marcados como interrompidos.
 
 [Investigação](docs/integrations/iq-option.md) · [ADR](docs/adr/001-local.md) · [Validação e pendências](docs/entrega.md) · [Segurança](SECURITY.md)

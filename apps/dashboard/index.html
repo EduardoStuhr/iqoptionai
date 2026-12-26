@@ -3,7 +3,7 @@
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width, initial-scale=1"
-  /><title>Kise Trader AI • Pesquisa</title
+  /><title>Kise Market Lab • Pesquisa offline</title
   ><link rel="stylesheet" href="/style.css" />
   <header>
     <div class="wrap">
@@ -13,11 +13,11 @@
             fill="#6ff4bc"
             d="M2 3h7v26H2zM11 15 22 3h9L19 16l12 13h-9L11 17z"
           /></svg
-        >Kise Trader <em>AI</em></strong
+        >Kise Market <em>Lab</em></strong
       >
       <nav>
         <a href="#overview">Visão geral</a><a href="#arena">Agentes</a
-        ><a href="#logs">Eventos</a>
+        ><a href="#datasets">Datasets</a><a href="#logs">Eventos</a>
       </nav>
       <b>◈ &nbsp; SIMULAÇÃO</b><span id="health">Conectando…</span>
     </div>
@@ -96,9 +96,39 @@
         <div id="events"></div>
       </section>
     </div>
+    <section id="datasets">
+      <div class="row">
+        <h2>Datasets locais</h2>
+        <button id="import-dataset">Importar CSV</button>
+      </div>
+      <p>Somente CSV UTF-8 de procedência autorizada ou fixture sintética. Arquivos em quarentena não são usados em ensaios.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Dataset</th><th>Origem</th><th>Tipo</th><th>Instrumento</th><th>Registros</th><th>Status</th></tr>
+          </thead>
+          <tbody id="dataset-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="jobs">
+      <div class="row">
+        <h2>Experimentos em lote</h2>
+        <button id="start-job">Iniciar offline</button>
+      </div>
+      <p>Jobs persistidos; cancelamento mantém o estado consistente e reinício recupera trabalho incompleto.</p>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr><th>Job</th><th>Status</th><th>Progresso</th><th>Experimento</th><th>Resultado</th></tr>
+          </thead>
+          <tbody id="job-rows"></tbody>
+        </table>
+      </div>
+    </section>
     <footer>
-      Pesquisa local &nbsp; · &nbsp; Dados e saldos simulados &nbsp; · &nbsp; IQ
-      Option desconectada &nbsp; · &nbsp; Sem chamadas de IA
+      Pesquisa local offline &nbsp; · &nbsp; Dados e saldos exclusivamente sintéticos
+      &nbsp; · &nbsp; Sem corretora ou chamadas externas
     </footer>
   </main>
   <dialog>
@@ -115,6 +145,31 @@
         congela o relógio.
       </p>
       <button class="primary">Salvar parâmetros</button>
+    </form>
+  </dialog>
+  <dialog id="dataset-dialog">
+    <form id="dataset-form">
+      <div class="row">
+        <h2>Importar dataset local</h2>
+        <button type="button" id="dataset-close" aria-label="Fechar">×</button>
+      </div>
+      <div id="dataset-fields">
+        <label>Arquivo CSV<input required name="dataset_file" type="file" accept=".csv,text/csv" /></label>
+        <label>Nome da fonte<input required name="source_name" /></label>
+        <label>Tipo
+          <select name="source_kind">
+            <option value="synthetic">Sintético</option>
+            <option value="authorized_historical">Histórico autorizado</option>
+          </select>
+        </label>
+        <label>Referência da fonte<input name="source_reference" /></label>
+        <label>Direitos de uso<input name="usage_rights" /></label>
+        <label>Instrumento<input required name="instrument" value="EUR/USD" /></label>
+        <label>Tipo de mercado<input required name="market_type" value="synthetic" /></label>
+        <label>Timezone<input required name="timezone" value="UTC" /></label>
+      </div>
+      <p>O arquivo é validado antes de ser disponibilizado. Dados externos não substituem séries sintéticas.</p>
+      <button class="primary">Validar e importar</button>
     </form>
   </dialog>
   <script src="/app.js"></script>

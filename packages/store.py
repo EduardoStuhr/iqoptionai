@@ -19,8 +19,25 @@ class Store:
         with self.session() as db:
             v = db.execute("PRAGMA user_version").fetchone()[0]
             if v == 0:
-                db.executescript((ROOT / "migrations/001.sql").read_text())
-            elif v != 1:
+                db.executescript(
+                    (ROOT / "migrations/001.sql").read_text(encoding="utf-8")
+                )
+            v = db.execute("PRAGMA user_version").fetchone()[0]
+            if v == 1:
+                db.executescript(
+                    (ROOT / "migrations/002.sql").read_text(encoding="utf-8")
+                )
+            v = db.execute("PRAGMA user_version").fetchone()[0]
+            if v == 2:
+                db.executescript(
+                    (ROOT / "migrations/003.sql").read_text(encoding="utf-8")
+                )
+            v = db.execute("PRAGMA user_version").fetchone()[0]
+            if v == 3:
+                db.executescript(
+                    (ROOT / "migrations/004.sql").read_text(encoding="utf-8")
+                )
+            elif v != 4:
                 raise RuntimeError("Unknown database version")
         if recover:
             self.change("recover")
@@ -37,7 +54,7 @@ class Store:
 
     def current(self, db, run=None):
         row = db.execute(
-            "SELECT id,state FROM experiments WHERE id=coalesce(?,(SELECT max(id) FROM experiments))",
+            "SELECT id,state FROM simulation_experiments WHERE id=coalesce(?,(SELECT max(id) FROM simulation_experiments))",
             (run,),
         ).fetchone()
         if row:
@@ -61,7 +78,7 @@ class Store:
             if action == "start" and status in ("IDLE", "FINISHED", "STOPPED"):
                 s = initial(config)
                 run = db.execute(
-                    "INSERT INTO experiments(state) VALUES('{}')"
+                    "INSERT INTO simulation_experiments(state) VALUES('{}')"
                 ).lastrowid
                 s["status"] = "RUNNING"
             elif action == "tick":
@@ -86,7 +103,8 @@ class Store:
             if action != "tick" or s["status"] == "FINISHED":
                 records.append(("Sistema", action if action != "tick" else "fim", {}))
             db.execute(
-                "UPDATE experiments SET state=? WHERE id=?", (json.dumps(s), run)
+                "UPDATE simulation_experiments SET state=? WHERE id=?",
+                (json.dumps(s), run),
             )
             db.executemany(
                 "INSERT INTO events(run,t,actor,kind,payload) VALUES(?,?,?,?,?)",
@@ -114,6 +132,8 @@ class Store:
                 events=events,
                 runs=[
                     x[0]
-                    for x in db.execute("SELECT id FROM experiments ORDER BY id DESC")
+                    for x in db.execute(
+                        "SELECT id FROM simulation_experiments ORDER BY id DESC"
+                    )
                 ],
             )

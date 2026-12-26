@@ -246,7 +246,7 @@ const fields = {
 $("#configure").onclick = () => {
   let c = draft || state.config;
   $("#fields").innerHTML =
-    '<label>Ativo sintético<select name="asset"><option>EUR/USD OTC</option><option>USD/BRL OTC</option></select></label>' +
+    '<label>Ativo sintético<select name="asset"><option>EUR/USD Sintético</option><option>USD/BRL Sintético</option></select></label>' +
     Object.entries(fields)
       .map(
         ([k, v]) =>
@@ -305,8 +305,142 @@ $("#play").onclick = () =>
 $("#stop").onclick = () => command("stop");
 $("#period").onchange = chart;
 window.onresize = chart;
+async function refreshDatasets() {
+  try {
+    const r = await fetch("/api/datasets", { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) throw Error();
+    const s = await r.json();
+    $("#dataset-rows").innerHTML =
+      s.datasets
+        .map(
+          (d) =>
+            "<tr><td>" +
+            d.dataset_id +
+            "</td><td>" +
+            d.source_name +
+            "</td><td>" +
+            d.source_kind +
+            "</td><td>" +
+            d.instrument +
+            "</td><td>" +
+            d.record_count +
+            "</td><td>" +
+            d.status +
+            "</td></tr>",
+        )
+        .join("") ||
+      '<tr><td colspan="6">Nenhum dataset importado.</td></tr>';
+  } catch {
+    $("#dataset-rows").innerHTML =
+      '<tr><td colspan="6">Não foi possível consultar datasets.</td></tr>';
+  }
+}
+  async function refreshJobs() {
+    try {
+      const r = await fetch("/api/jobs", { signal: AbortSignal.timeout(4000) });
+      if (!r.ok) throw Error();
+      const s = await r.json();
+      $("#job-rows").innerHTML =
+        s.jobs
+          .map(
+            (j) =>
+              "<tr><td>" +
+              j.job_id +
+              "</td><td>" +
+              j.status +
+              "</td><td>" +
+              j.progress +
+              "%</td><td>" +
+              (j.experiment_id || "—") +
+              "</td><td>" +
+              (j.result ? j.result.status : j.error || "—") +
+              "</td></tr>",
+          )
+          .join("") ||
+        '<tr><td colspan="5">Nenhum job criado.</td></tr>';
+    } catch {
+      $("#job-rows").innerHTML =
+        '<tr><td colspan="5">Não foi possível consultar jobs.</td></tr>';
+    }
+  }
+  $("#start-job").onclick = async () => {
+    const datasets = await fetch("/api/datasets").then((r) => r.json());
+    const dataset = datasets.datasets.find((d) => d.status === "approved");
+    if (!dataset) {
+      $("#error").textContent =
+        "Importe um dataset aprovado antes de iniciar um experimento.";
+      return;
+    }
+    const r = await fetch("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Kise": "local" },
+      body: JSON.stringify({
+        spec: {
+          dataset_id: dataset.dataset_id,
+          hypothesis_id: "trend-description",
+          hypothesis_version: "1.0",
+          method_version: "descriptive-close-v1",
+          seed: 42,
+          training_start: "2026-01-01T00:00:00Z",
+          training_end: "2026-01-01T00:01:00Z",
+          validation_start: "2026-01-01T00:01:00Z",
+          validation_end: "2026-01-01T00:02:30Z",
+          holdout_start: "2026-01-01T00:02:30Z",
+          holdout_end: "2026-01-01T00:04:00Z",
+          assumptions: ["close-to-close descriptive return"],
+        },
+      }),
+    });
+    if (!r.ok) {
+      $("#error").textContent = (await r.json()).detail || "Falha ao iniciar job.";
+      return;
+    }
+    await refreshJobs();
+  };
+$("#import-dataset").onclick = () => $("#dataset-dialog").showModal();
+$("#dataset-close").onclick = () => $("#dataset-dialog").close();
+$("#dataset-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const data = new FormData(e.target);
+  const file = data.get("dataset_file");
+  if (!file || !file.size) {
+    $("#error").textContent = "Selecione um arquivo CSV.";
+    return;
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  bytes.forEach((b) => (binary += String.fromCharCode(b)));
+  const r = await fetch("/api/datasets/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Kise": "local" },
+    body: JSON.stringify({
+      filename: file.name,
+      content_base64: btoa(binary),
+      source_name: data.get("source_name"),
+      source_kind: data.get("source_kind"),
+      source_reference: data.get("source_reference") || null,
+      usage_rights: data.get("usage_rights") || null,
+      instrument: data.get("instrument"),
+      market_type: data.get("market_type"),
+      timezone: data.get("timezone"),
+    }),
+  });
+  const result = await r.json();
+  if (!r.ok) {
+    $("#error").textContent = result.detail || "Falha na importação.";
+    return;
+  }
+  $("#dataset-dialog").close();
+  $("#error").textContent =
+    result.status === "approved"
+      ? "Dataset aprovado: " + result.dataset_id
+      : "Dataset em quarentena: " + result.dataset_id;
+  await refreshDatasets();
+};
 async function poll() {
   if (!busy) await refresh();
+  await refreshDatasets();
+  await refreshJobs();
   setTimeout(poll, 1000);
 }
 poll();

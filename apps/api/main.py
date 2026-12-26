@@ -10,7 +10,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from packages.datasets import DatasetImport, DatasetStore
 from packages.engine import ROLES, Settings
+from packages.orchestration import JobRequest, JobStore
+from packages.research import ExperimentSpec, ResearchStore
 from packages.store import ROOT, Conflict, Store
 
 
@@ -30,6 +33,13 @@ def build(path=None, clock=True):
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(path or os.getenv("KISE_DB", ROOT / "data/kise.db"))
+        app.state.datasets = DatasetStore(
+            path or os.getenv("KISE_DB", ROOT / "data/kise.db")
+        )
+        app.state.research = ResearchStore(
+            path or os.getenv("KISE_DB", ROOT / "data/kise.db")
+        )
+        app.state.jobs = JobStore(path or os.getenv("KISE_DB", ROOT / "data/kise.db"))
         app.state.failed = False
         task = asyncio.create_task(worker()) if clock else None
         yield
@@ -85,12 +95,84 @@ def build(path=None, clock=True):
             headers={"Content-Disposition": f'attachment; filename="kise-{run}.json"'},
         )
 
+    @app.get("/api/datasets")
+    def datasets():
+        return {"datasets": app.state.datasets.list()}
+
+    @app.get("/api/datasets/{dataset_id}")
+    def dataset(dataset_id: str):
+        try:
+            return app.state.datasets.snapshot(dataset_id)
+        except KeyError:
+            raise HTTPException(404, "Dataset não encontrado")
+
+    @app.post("/api/datasets/import")
+    def import_dataset(spec: DatasetImport):
+        try:
+            return app.state.datasets.import_csv(spec)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.get("/api/hypotheses")
+    def hypotheses():
+        return {"hypotheses": app.state.research.hypotheses()}
+
+    @app.get("/api/experiments")
+    def experiments():
+        return {"experiments": app.state.research.list()}
+
+    @app.get("/api/experiments/{experiment_id}")
+    def experiment(experiment_id: str):
+        try:
+            return app.state.research.snapshot(experiment_id)
+        except KeyError:
+            raise HTTPException(404, "Experimento não encontrado")
+
+    @app.post("/api/experiments/run")
+    def run_experiment(spec: ExperimentSpec):
+        try:
+            return app.state.research.run(spec)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.get("/api/jobs")
+    def jobs():
+        return {"jobs": app.state.jobs.list()}
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str):
+        try:
+            return app.state.jobs.snapshot(job_id)
+        except KeyError:
+            raise HTTPException(404, "Job não encontrado")
+
+    @app.post("/api/jobs")
+    def start_job(request: JobRequest):
+        try:
+            return app.state.jobs.create(request.spec)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: str):
+        try:
+            return app.state.jobs.cancel(job_id)
+        except KeyError:
+            raise HTTPException(404, "Job não encontrado")
+
     @app.get("/api/health")
     def health():
         with app.state.store.session() as db:
-            db.execute("SELECT max(id) FROM experiments")
+            db.execute("SELECT max(id) FROM simulation_experiments")
         return JSONResponse(
-            {"simulation": True, "failed": app.state.failed},
+            {
+                "simulation": True,
+                "source_kind": "synthetic",
+                "authorized_historical": False,
+                "failed": app.state.failed,
+            },
             503 if app.state.failed else 200,
         )
 
