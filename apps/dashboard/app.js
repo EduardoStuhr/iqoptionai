@@ -341,7 +341,7 @@ async function refreshHypotheses() {
     $("#error").textContent = error.message || "Catálogo indisponível.";
   }
 }
-async function refreshDatasets() {
+async function refreshDatasets(preferredDatasetId = "") {
   try {
     const r = await fetch("/api/datasets", { signal: AbortSignal.timeout(4000) });
     if (!r.ok) throw Error();
@@ -397,7 +397,10 @@ async function refreshDatasets() {
       tr.append(cell);
       table.append(tr);
     }
-    if (choices.some((d) => d.dataset_id === previous)) {
+    if (choices.some((d) => d.dataset_id === preferredDatasetId)) {
+      select.value = preferredDatasetId;
+      await configurePeriods(preferredDatasetId);
+    } else if (choices.some((d) => d.dataset_id === previous)) {
       select.value = previous;
     } else if (choices.length === 1 && !previous) {
       select.value = choices[0].dataset_id;
@@ -513,7 +516,7 @@ async function refreshJobs() {
           ? "Relatório retrospectivo; hipótese não validada"
           : job.error || "—";
       [
-        job.job_id,
+        `${job.job_id} · tentativa ${job.attempt}`,
         job.status,
         `${job.progress}%`,
         job.experiment_id || "—",
@@ -536,15 +539,49 @@ async function refreshJobs() {
         const button = document.createElement("button");
         button.textContent = "Cancelar";
         button.onclick = async () => {
-          const response = await fetch(
-            `/api/jobs/${encodeURIComponent(job.job_id)}/cancel`,
-            { method: "POST", headers: { "X-Kise": "local" } },
-          );
-          if (!response.ok) {
+          button.disabled = true;
+          try {
+            const response = await fetch(
+              `/api/jobs/${encodeURIComponent(job.job_id)}/cancel`,
+              { method: "POST", headers: { "X-Kise": "local" } },
+            );
+            if (!response.ok) {
+              $("#error").textContent =
+                (await response.json()).detail || "Falha ao cancelar job.";
+            }
+          } catch (error) {
             $("#error").textContent =
-              (await response.json()).detail || "Falha ao cancelar job.";
+              error.message || "Falha de comunicação ao cancelar job.";
+          } finally {
+            await refreshJobs();
           }
-          await refreshJobs();
+        };
+        actions.append(button);
+      }
+      if (job.status === "failed" || job.status === "cancelled") {
+        const button = document.createElement("button");
+        button.textContent = "Tentar novamente";
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const response = await fetch(
+              `/api/jobs/${encodeURIComponent(job.job_id)}/retry`,
+              { method: "POST", headers: { "X-Kise": "local" } },
+            );
+            const result = await response.json();
+            if (!response.ok) {
+              $("#error").textContent =
+                result.detail || "Falha ao repetir o job.";
+              return;
+            }
+            $("#error").textContent =
+              `Tentativa ${result.attempt} iniciada com a configuração original.`;
+          } catch (error) {
+            $("#error").textContent =
+              error.message || "Falha de comunicação ao repetir o job.";
+          } finally {
+            await refreshJobs();
+          }
         };
         actions.append(button);
       }
@@ -564,6 +601,28 @@ async function refreshJobs() {
   }
 }
 $("#import-dataset").onclick = () => $("#dataset-dialog").showModal();
+$("#demo-dataset").onclick = async () => {
+  const button = $("#demo-dataset");
+  button.disabled = true;
+  $("#error").textContent = "";
+  try {
+    const response = await fetch("/api/datasets/demo", {
+      method: "POST",
+      headers: { "X-Kise": "local" },
+      signal: AbortSignal.timeout(10000),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.detail || "Falha ao carregar demonstração.");
+    $("#error").textContent =
+      `Fixture sintética ${result.dataset_id} preparada (${result.record_count} registros); selecione períodos e hipótese e inicie o job.`;
+    await refreshDatasets(result.dataset_id);
+  } catch (error) {
+    $("#error").textContent =
+      error.message || "Falha ao carregar demonstração sintética.";
+  } finally {
+    button.disabled = false;
+  }
+};
 $("#dataset-close").onclick = () => $("#dataset-dialog").close();
 $("#dataset-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -611,9 +670,15 @@ async function refreshAssistantStatus() {
     });
     if (!response.ok) throw Error("Falha ao consultar o auxiliar local.");
     const status = await response.json();
-    label.textContent = status.enabled
-      ? "Ativo · " + status.model + " · endpoint local"
-      : "Desativado · modelo local não configurado";
+    label.textContent = !status.enabled
+      ? "Desativado · modelo local não configurado"
+      : status.available
+        ? "Disponível · " + status.model + " · endpoint local"
+        : status.reason === "model_unavailable"
+          ? "Configurado · modelo não encontrado no serviço local"
+          : status.reason === "invalid_response"
+            ? "Configurado · resposta de disponibilidade inválida"
+            : "Configurado · serviço local indisponível";
   } catch (error) {
     label.textContent = error.message || "Status indisponível.";
   }

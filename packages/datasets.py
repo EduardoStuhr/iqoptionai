@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from packages.schema import upgrade_schema
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_DATASET_RECORDS = 25_000
 REQUIRED_COLUMNS = {
     "timestamp_utc",
     "instrument",
@@ -161,6 +162,14 @@ class DatasetStore:
         previous_interval = None
         if not missing and not duplicate_headers and text.strip():
             for line, row in enumerate(reader, start=2):
+                if len(rows) >= MAX_DATASET_RECORDS:
+                    report["issues"].append(
+                        {
+                            "type": "record_limit_exceeded",
+                            "maximum": MAX_DATASET_RECORDS,
+                        }
+                    )
+                    break
                 try:
                     if None in row or any(value is None for value in row.values()):
                         raise ValueError("Número de colunas inconsistente")

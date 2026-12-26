@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
@@ -62,6 +63,7 @@ def build(path=None, clock=True):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        await asyncio.to_thread(app.state.jobs.shutdown)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
@@ -128,6 +130,33 @@ def build(path=None, clock=True):
         except ValueError as exc:
             raise HTTPException(422, str(exc))
 
+    @app.post("/api/datasets/demo")
+    def import_demo_dataset():
+        fixture = ROOT / "fixtures/synthetic/demo-dataset.csv"
+        try:
+            content = fixture.read_bytes()
+        except OSError as exc:
+            logging.exception("Bundled demo dataset is unavailable")
+            raise HTTPException(
+                500, "Dataset sintético de demonstração indisponível"
+            ) from exc
+        try:
+            return app.state.datasets.import_csv(
+                DatasetImport(
+                    filename=fixture.name,
+                    content_base64=base64.b64encode(content).decode("ascii"),
+                    source_name="Fixture sintética determinística do Kise Market Lab",
+                    source_kind="synthetic",
+                    source_reference="Bundled fixture: fixtures/synthetic/demo-dataset.csv",
+                    usage_rights="Gerado deterministicamente pelo projeto; uso para demonstração local.",
+                    instrument="EUR/USD",
+                    market_type="synthetic",
+                    timezone="UTC",
+                )
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.get("/api/hypotheses")
     def hypotheses():
         return {"hypotheses": app.state.research.hypotheses()}
@@ -176,6 +205,15 @@ def build(path=None, clock=True):
             return app.state.jobs.cancel(job_id)
         except KeyError:
             raise HTTPException(404, "Job não encontrado")
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def retry_job(job_id: str):
+        try:
+            return app.state.jobs.retry(job_id)
+        except KeyError:
+            raise HTTPException(404, "Job não encontrado")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/assistant/status")
     def assistant_status():

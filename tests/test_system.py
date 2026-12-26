@@ -5,6 +5,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -12,12 +13,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from apps.api.main import build
-from packages.assistant import AssistantStatus, LocalResearchAssistant
+from packages.assistant import AssistantError, AssistantStatus, LocalResearchAssistant
 from packages.datasets import DatasetImport, DatasetStore
 from packages.engine import Settings, allowed, initial, pnl, signal, step
 from packages.orchestration import JobStore
 from packages.research import ExperimentSpec, ResearchStore
 from packages.store import Conflict, Store
+from scripts.generate_demo_dataset import generate
 
 
 @pytest.mark.parametrize(
@@ -180,6 +182,13 @@ def test_dataset_import(tmp_path):
     assert (tmp_path / "datasets" / f"{first['sha256']}.csv").is_file()
 
 
+def test_demo_generator_is_reproducible(tmp_path):
+    first = generate(tmp_path / "one.csv", records=12)
+    second = generate(tmp_path / "nested" / "two.csv", records=12)
+    assert first.read_bytes() == second.read_bytes()
+    assert first.read_text(encoding="utf-8").count("\n") == 13
+
+
 def test_dataset_rejects_empty_invalid_duplicate_and_false_origin(tmp_path):
     store = DatasetStore(tmp_path / "datasets.db")
     header = (
@@ -261,6 +270,17 @@ def test_dataset_rejects_empty_invalid_duplicate_and_false_origin(tmp_path):
         for issue in duplicate["quality_report"]["issues"]
     )
 
+    gap = import_text(
+        header
+        + "2026-01-01T00:00:00Z,EUR/USD,synthetic,60,1,2,0.5,1.5,observed\n"
+        + "2026-01-01T00:02:00Z,EUR/USD,synthetic,60,1.5,2,1,1.8,observed\n"
+    )
+    assert gap["status"] == "quarantined"
+    assert any(
+        issue["type"] == "interval_mismatch"
+        for issue in gap["quality_report"]["issues"]
+    )
+
     with pytest.raises(ValidationError):
         DatasetImport(
             filename="false-origin.csv",
@@ -313,9 +333,44 @@ def test_dataset_quarantine_and_api(tmp_path):
         assert api.get(f"/api/datasets/{r.json()['dataset_id']}").status_code == 200
 
 
-def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
-    from pathlib import Path
+def test_bundled_demo_dataset_is_offline_and_idempotent(tmp_path):
+    with TestClient(
+        build(tmp_path / "demo.db", False), base_url="http://localhost"
+    ) as api:
+        first = api.post("/api/datasets/demo", headers={"x-kise": "local"})
+        second = api.post("/api/datasets/demo", headers={"x-kise": "local"})
+        assert first.status_code == second.status_code == 200
+        dataset = first.json()
+        assert dataset["record_count"] == 720
+        assert dataset["observation_count"] == 720
+        assert dataset["status"] == "approved"
+        assert dataset["source_kind"] == "synthetic"
+        assert dataset["market_type"] == "synthetic"
+        assert dataset["sha256"] == second.json()["sha256"]
+        assert len(api.get("/api/datasets").json()["datasets"]) == 1
 
+
+def test_dataset_record_limit_quarantines_oversized_files(tmp_path):
+    csv_path = generate(tmp_path / "large.csv", records=25_001)
+    store = DatasetStore(tmp_path / "limit.db")
+    result = store.import_csv(
+        DatasetImport(
+            filename=csv_path.name,
+            content_base64=base64.b64encode(csv_path.read_bytes()).decode("ascii"),
+            source_name="Oversized synthetic fixture",
+            source_kind="synthetic",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="UTC",
+        )
+    )
+    assert result["status"] == "quarantined"
+    assert result["record_count"] == 25_000
+    assert result["observation_count"] == 0
+    assert result["quality_report"]["issues"][-1]["type"] == "record_limit_exceeded"
+
+
+def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
     db_path = tmp_path / "legacy.db"
     migrations = Path(__file__).resolve().parents[1] / "migrations"
     with sqlite3.connect(db_path) as db:
@@ -323,6 +378,51 @@ def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
             db.executescript(
                 (migrations / f"{version:03d}.sql").read_text(encoding="utf-8")
             )
+        db.execute(
+            """
+            INSERT INTO datasets(
+              dataset_id,sha256,schema_version,source_name,source_kind,
+              instrument,market_type,timezone,period_start,period_end,
+              record_count,imported_at,status,quality_report
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                "ds-legacy",
+                "f" * 64,
+                "1.0",
+                "Preserved synthetic fixture",
+                "synthetic",
+                "EUR/USD",
+                "synthetic",
+                "UTC",
+                "2026-01-01T00:00:00Z",
+                "2026-01-01T00:00:00Z",
+                1,
+                "2026-01-01T00:00:00Z",
+                "approved",
+                "{}",
+            ),
+        )
+        db.execute(
+            """
+            INSERT INTO observations(
+              dataset_id,timestamp_utc,instrument,market_type,interval_seconds,
+              open,high,low,close,observation_status
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                "ds-legacy",
+                "2026-01-01T00:00:00Z",
+                "EUR/USD",
+                "synthetic",
+                60,
+                1.1,
+                1.2,
+                1.0,
+                1.1,
+                "observed",
+            ),
+        )
         db.execute(
             """
             INSERT INTO hypotheses(
@@ -338,6 +438,45 @@ def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
                 "Legacy limitation",
                 "Legacy evidence",
                 "draft",
+            ),
+        )
+        db.execute("INSERT INTO simulation_experiments(state) VALUES('{}')")
+        simulation_id = db.execute(
+            "SELECT max(id) FROM simulation_experiments"
+        ).fetchone()[0]
+        db.execute(
+            """
+            INSERT INTO research_experiments(
+              experiment_id,dataset_id,hypothesis_id,hypothesis_version,
+              method_version,seed,assumptions,code_version,status,created_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                "exp-legacy",
+                "ds-legacy",
+                "trend-description",
+                "1.0",
+                "descriptive-close-v1",
+                42,
+                "[]",
+                "pr03-1",
+                "inconclusive",
+                "2026-01-01T00:00:00Z",
+            ),
+        )
+        db.execute(
+            """
+            INSERT INTO research_jobs(
+              job_id,spec,status,progress,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?)
+            """,
+            (
+                "job-legacy",
+                "{}",
+                "succeeded",
+                100,
+                "2026-01-01T00:00:00Z",
+                "2026-01-01T00:00:00Z",
             ),
         )
 
@@ -356,9 +495,33 @@ def test_hypothesis_catalog_migration_preserves_versions(tmp_path):
             WHERE hypothesis_id='trend-description' AND hypothesis_version='1.0'
             """
         ).fetchone()
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
+
     assert legacy == ("Legacy title", "Legacy definition", "superseded")
     with sqlite3.connect(db_path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
+        assert db.execute(
+            "SELECT id,state FROM simulation_experiments WHERE id=?",
+            (simulation_id,),
+        ).fetchone() == (simulation_id, "{}")
+        assert db.execute(
+            "SELECT source_name,record_count FROM datasets WHERE dataset_id='ds-legacy'"
+        ).fetchone() == ("Preserved synthetic fixture", 1)
+        assert (
+            db.execute(
+                "SELECT count(*) FROM observations WHERE dataset_id='ds-legacy'"
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            db.execute(
+                "SELECT status FROM research_experiments WHERE experiment_id='exp-legacy'"
+            ).fetchone()[0]
+            == "inconclusive"
+        )
+        legacy_job = db.execute(
+            "SELECT status,attempt,retry_of FROM research_jobs WHERE job_id='job-legacy'"
+        ).fetchone()
+        assert legacy_job == ("succeeded", 1, None)
         db.execute(
             """
             INSERT INTO hypotheses(
@@ -514,6 +677,44 @@ def test_research_period_validation(tmp_path):
         research.run(spec)
 
 
+def test_research_reports_empty_period_coverage(tmp_path):
+    datasets = DatasetStore(tmp_path / "empty-period.db")
+    csv_path = (
+        Path(__file__).resolve().parents[1] / "fixtures/synthetic/demo-dataset.csv"
+    )
+    dataset = datasets.import_csv(
+        DatasetImport(
+            filename=csv_path.name,
+            content_base64=base64.b64encode(csv_path.read_bytes()).decode("ascii"),
+            source_name="Bundled synthetic demo",
+            source_kind="synthetic",
+            instrument="EUR/USD",
+            market_type="synthetic",
+            timezone="UTC",
+        )
+    )
+    report = ResearchStore(tmp_path / "empty-period.db").run(
+        ExperimentSpec(
+            dataset_id=dataset["dataset_id"],
+            training_start="2026-01-01T00:00:00Z",
+            training_end="2026-01-01T00:01:00Z",
+            validation_start="2026-01-01T00:01:00Z",
+            validation_end="2026-01-01T00:01:30Z",
+            holdout_start="2026-01-01T00:01:30Z",
+            holdout_end="2026-01-01T00:02:00Z",
+        )
+    )
+    assert report["status"] == "inconclusive"
+    assert report["sample_size"]["holdout"] == 0
+    assert report["coverage"]["holdout"]["observed_records"] == 0
+    assert report["coverage"]["holdout"]["ratio"] == 0
+    assert report["retrospective_evaluation"]["periods"]["holdout"]["target_count"] == 0
+    assert any(
+        "amostra insuficiente" in item
+        for item in report["retrospective_evaluation"]["negative_results"]
+    )
+
+
 def test_job_store_succeeds_cancels_recovers_and_is_idempotent(tmp_path, monkeypatch):
     db_path = tmp_path / "db"
     datasets = DatasetStore(db_path)
@@ -566,6 +767,7 @@ def test_job_store_succeeds_cancels_recovers_and_is_idempotent(tmp_path, monkeyp
         assert current["result"]["status"] == "inconclusive"
     cancelled = jobs.cancel(current["job_id"])
     assert cancelled["status"] == current["status"]
+    jobs.shutdown()
     reloaded = JobStore(db_path)
     persisted = reloaded.snapshot(created["job_id"])
     assert persisted["status"] == "succeeded"
@@ -594,29 +796,97 @@ def test_job_store_succeeds_cancels_recovers_and_is_idempotent(tmp_path, monkeyp
                 *created_row,
             ),
         )
-    recovered = JobStore(db_path).snapshot("job-recovery")
+    reloaded = JobStore(db_path)
+    recovered = reloaded.snapshot("job-recovery")
     assert recovered["status"] == "failed"
     assert "restart" in recovered["error"]
     assert recovered["result"] is None
+    retry_after_restart = reloaded.retry("job-recovery")
+    assert retry_after_restart["attempt"] == 2
+    assert reloaded.retry("job-recovery")["job_id"] == retry_after_restart["job_id"]
+    for _ in range(100):
+        retry_after_restart = reloaded.snapshot(retry_after_restart["job_id"])
+        if retry_after_restart["status"] in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.01)
+    assert retry_after_restart["status"] == "succeeded"
+    assert retry_after_restart["retry_of"] == "job-recovery"
 
     started = threading.Event()
     release = threading.Event()
+    iterations = []
 
-    def delayed(_):
+    def delayed(_, check_cancel=None):
         started.set()
-        release.wait(timeout=2)
+        while not release.wait(timeout=0.01):
+            check_cancel()
+            iterations.append(1)
+        check_cancel()
         return {"experiment_id": "exp-cancelled", "status": "inconclusive"}
 
     monkeypatch.setattr(reloaded.research, "run", delayed)
+    monkeypatch.setattr("packages.orchestration.MAX_QUEUED_JOBS", 1)
     cancelable = reloaded.create(spec.model_copy(update={"seed": 100}))
     assert started.wait(timeout=2)
+    with pytest.raises(ValueError, match="Limite de jobs"):
+        reloaded.create(spec.model_copy(update={"seed": 101}))
     assert reloaded.cancel(cancelable["job_id"])["status"] == "cancelled"
-    release.set()
     for _ in range(100):
         if reloaded.snapshot(cancelable["job_id"])["status"] == "cancelled":
             break
         time.sleep(0.01)
     assert reloaded.snapshot(cancelable["job_id"])["status"] == "cancelled"
+    completed_iterations = len(iterations)
+    time.sleep(0.05)
+    assert len(iterations) == completed_iterations
+
+    attempts = 0
+
+    def fail_once_then_succeed(_, check_cancel=None):
+        nonlocal attempts
+        attempts += 1
+        check_cancel()
+        if attempts == 1:
+            raise ValueError("Erro transitório simulado")
+        return {"experiment_id": "exp-retried", "status": "inconclusive"}
+
+    monkeypatch.setattr(reloaded.research, "run", fail_once_then_succeed)
+    failed = reloaded.create(spec.model_copy(update={"seed": 102}))
+    for _ in range(100):
+        failed = reloaded.snapshot(failed["job_id"])
+        if failed["status"] in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.01)
+    assert failed["status"] == "failed"
+    retried = reloaded.retry(failed["job_id"])
+    repeated_retry = reloaded.retry(failed["job_id"])
+    assert retried["attempt"] == 2
+    assert retried["retry_of"] == failed["job_id"]
+    assert repeated_retry["job_id"] == retried["job_id"]
+    for _ in range(100):
+        retried = reloaded.snapshot(retried["job_id"])
+        if retried["status"] in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.01)
+    assert retried["status"] == "succeeded"
+    assert retried["result"]["experiment_id"] == "exp-retried"
+
+    monkeypatch.setattr("packages.orchestration.MAX_JOB_DURATION_SECONDS", 0.01)
+
+    def over_time(_, check_cancel=None):
+        time.sleep(0.02)
+        check_cancel()
+
+    monkeypatch.setattr(reloaded.research, "run", over_time)
+    timed_out = reloaded.create(spec.model_copy(update={"seed": 103}))
+    for _ in range(100):
+        timed_out = reloaded.snapshot(timed_out["job_id"])
+        if timed_out["status"] in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.01)
+    assert timed_out["status"] == "failed"
+    assert "excedeu o limite" in timed_out["error"]
+    reloaded.shutdown()
 
 
 def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
@@ -765,6 +1035,23 @@ def test_local_research_assistant_optional_and_loopback(tmp_path, monkeypatch):
         LocalResearchAssistant("https://example.com/api/chat", "model")
     with pytest.raises(ValueError, match="HTTP local"):
         LocalResearchAssistant("http://192.168.1.10:11434/api/chat", "model")
+
+    class TimeoutOpener:
+        def open(self, *_args, **_kwargs):
+            raise TimeoutError("simulated local-model timeout")
+
+    monkeypatch.setattr(
+        "packages.assistant.urllib.request.build_opener",
+        lambda *_args: TimeoutOpener(),
+    )
+    with pytest.raises(AssistantError, match="simulated local-model timeout"):
+        LocalResearchAssistant(
+            "http://127.0.0.1:12345/api/chat", "local-model"
+        ).respond(
+            "explain_report",
+            "",
+            {"experiment_id": "exp-synthetic"},
+        )
 
 
 def test_offline_control(tmp_path):
